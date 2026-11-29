@@ -282,9 +282,12 @@
               // Market : 3 439 Market contre 61 Food — le défaut « Food VF
               // uniquement » cachait presque toute son activité du tableau
               // hebdomadaire). Les autres AM restent sur « Food VF
-              // uniquement » (décision utilisateur 2026-11-29).
+              // uniquement » (décision utilisateur 2026-11-29). Le « selected »
+              // est posé via .value (pas dans le innerHTML) pour que l'audit
+              // XSS (npm run check) ne signale pas la ternaire.
               var isEyaView = (activeFilter === 'Eya Majdoub');
-              gaScopeEl.innerHTML = '<option value="FOOD"' + (isEyaView ? '' : ' selected') + '>Food VF uniquement</option><option value="ALL"' + (isEyaView ? ' selected' : '') + '>Tous services (Food + Market)</option>';
+              gaScopeEl.innerHTML = '<option value="FOOD">Food VF uniquement</option><option value="ALL">Tous services (Food + Market)</option>';
+              gaScopeEl.value = isEyaView ? 'ALL' : 'FOOD';
               _lastGaScopeAm = activeFilter;
             }
             gaScopeEl.disabled = false;
