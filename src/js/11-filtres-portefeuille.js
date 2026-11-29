@@ -131,7 +131,7 @@
           var dA = idxDelivAmt !== -1 ? purgerNombre(r.cells[idxDelivAmt]) : 0;
           return acc + (oD - dA);
         }, 0);
-        var offerPartTnd = calculerCoutParticipationOffresLivrees(allDelivForScope);
+        var offerPartTnd = calculerCoutPlateformeOffresLivrees(allDelivForScope);
         var livraisonGratuiteCount = allDelivForScope.filter(function (r) { return purgerNombre(r.cells[idxDelivAmt]) === 0; }).length;
         var budgetTnd = amFilter === 'ALL'
           ? Number(state.budgetGlobal || 0)

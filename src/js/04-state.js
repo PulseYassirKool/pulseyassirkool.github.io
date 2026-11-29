@@ -500,13 +500,14 @@
 
       // Calcul de participation d'offre sur les articles d'une commande Kool (détails Sheet 15D9KM6G...)
       function calculerParticipationArticlesCommandeKool(orderId, articleRules, bogofRules) {
-        if (!orderId || !window.koolOrderItemsByOrderId) return { costTnd: 0, discountTotalTnd: 0, matchedItemsCount: 0, breakdown: [], unattributedTnd: 0, unattributedCount: 0, unattributedBreakdown: [] };
+        if (!orderId || !window.koolOrderItemsByOrderId) return { costTnd: 0, plateformeTnd: 0, discountTotalTnd: 0, matchedItemsCount: 0, breakdown: [], unattributedTnd: 0, unattributedCount: 0, unattributedBreakdown: [] };
         var oidKey = String(orderId).trim().toLowerCase();
         var items = window.koolOrderItemsByOrderId.get(oidKey);
-        if (!items || items.length === 0) return { costTnd: 0, discountTotalTnd: 0, matchedItemsCount: 0, breakdown: [], unattributedTnd: 0, unattributedCount: 0, unattributedBreakdown: [] };
+        if (!items || items.length === 0) return { costTnd: 0, plateformeTnd: 0, discountTotalTnd: 0, matchedItemsCount: 0, breakdown: [], unattributedTnd: 0, unattributedCount: 0, unattributedBreakdown: [] };
         var bogofRulesList = Array.isArray(bogofRules) ? bogofRules : (state.bogofRules || []);
 
         var costTnd = 0;
+        var plateformeTnd = 0;
         var discountTotalTnd = 0;
         var matchedItemsCount = 0;
         var breakdown = [];
@@ -557,6 +558,7 @@
             var partPlateformeBogof = Math.min(bogofRule.participation2eme * (it.quantity || 1), bogofDiscount);
             var partRestoBogof = Math.max(0, bogofDiscount - partPlateformeBogof);
             costTnd += partRestoBogof;
+            plateformeTnd += partPlateformeBogof;
             discountTotalTnd += bogofDiscount;
             matchedItemsCount += (it.quantity || 1);
             breakdown.push({
@@ -641,6 +643,7 @@
             var partPlateformeLigne = (appliedRule.partPct / 100) * origLineTotal;
             var linePart = Math.max(0, lineDiscountTnd - partPlateformeLigne);
             costTnd += linePart;
+            plateformeTnd += Math.min(partPlateformeLigne, lineDiscountTnd);
             discountTotalTnd += lineDiscountTnd;
             matchedItemsCount += (it.quantity || 1);
             breakdown.push({
@@ -657,6 +660,7 @@
 
         return {
           costTnd: Number(costTnd.toFixed(3)),
+          plateformeTnd: Number(plateformeTnd.toFixed(3)),
           discountTotalTnd: Number(discountTotalTnd.toFixed(3)),
           matchedItemsCount: matchedItemsCount,
           breakdown: breakdown,
@@ -824,6 +828,7 @@
           isPromoRestaurant: matchedTouteLaCarte.length > 0 ? 1 : 0,
           partPct: matchedTouteLaCarte.length > 0 ? Number(best.partPct || 0) : 0,
           articlePartTnd: articleEval.costTnd,
+          articlePlateformeTnd: articleEval.plateformeTnd || 0,
           articleDiscountTnd: articleEval.discountTotalTnd || 0,
           articleBreakdown: articleEval.breakdown,
           articleUnattributedTnd: articleEval.unattributedTnd || 0,
@@ -977,9 +982,123 @@
         return Number(totalParticipationCostTnd.toFixed(2));
       }
 
+      // Coût PLATEFORME des offres livrées (règle utilisateur 2026-11-29) :
+      // le budget déduit la part PLATEFORME (pas la part restaurant) — même
+      // formule que calculerCoutParticipationOffresLivrees, mais on somme la
+      // part plateforme : Toute la carte (partPct % du brut, plafonnée),
+      // articles (partPct % du brut ligne, plafonnée) et Bogof
+      // (« Participation 2ème article » telle quelle). Yassir : règle
+      // applicable → part plateforme ; sans règle → 0 (100 % restaurant).
+      function calculerCoutPlateformeOffresLivrees(deliveredRecords) {
+        if (!deliveredRecords || deliveredRecords.length === 0) return 0;
+        var rules = state.offreParticipationRules || [];
+        if (rules.length === 0 && (state.bogofRules || []).length === 0) return 0;
+
+        if (typeof currentBrand !== 'undefined' && currentBrand === 'kool') {
+          var idxRestoK = TARGET_HEADERS.indexOf('restaurant name');
+          var idxOrderDayK = TARGET_HEADERS.indexOf('order day');
+          var idxOrderIdK = TARGET_HEADERS.indexOf('order id');
+          var idxGmvK = TARGET_HEADERS.indexOf('Total Food VF');
+          var idxItemK = TARGET_HEADERS.indexOf('item total');
+          var idxDiscAmtK = TARGET_HEADERS.indexOf('Discount Amount');
+          var totalPlatKool = 0;
+          for (var rk = 0; rk < deliveredRecords.length; rk++) {
+            var ck = deliveredRecords[rk].cells;
+            var evK = evaluerOffreKoolPourCommande(ck[idxRestoK], ck[idxOrderDayK], ck[idxOrderIdK]);
+            if (evK) {
+              var dAmtK = purgerNombre(ck[idxDiscAmtK]);
+              if (evK.isPromoRestaurant) {
+                var dCarteK = Math.max(0, dAmtK - (evK.articleDiscountTnd || 0));
+                var brutValK = purgerNombre(ck[idxItemK]);
+                if (!(brutValK > 0)) brutValK = (purgerNombre(ck[idxGmvK]) || 0) + dAmtK;
+                var partPlatK = Math.min((evK.partPct / 100) * brutValK, dCarteK);
+                totalPlatKool += partPlatK;
+              }
+              if (evK.isPromoArticle) {
+                totalPlatKool += (evK.articlePlateformeTnd || 0);
+              }
+            }
+          }
+          return Number(totalPlatKool.toFixed(2));
+        }
+        if (!deliveredRecords || deliveredRecords.length === 0) return 0;
+        if (rules.length === 0) return 0;
+
+        var rulesByResto = new Map();
+        for (var i = 0; i < rules.length; i++) {
+          var rl = rules[i];
+          if (!rl) continue;
+          var k1 = rl.restaurant;
+          var k2 = rl.restaurantNorm || normalizeText(rl.restaurant);
+          if (k1) {
+            if (!rulesByResto.has(k1)) rulesByResto.set(k1, []);
+            rulesByResto.get(k1).push(rl);
+          }
+          if (k2 && k2 !== k1) {
+            if (!rulesByResto.has(k2)) rulesByResto.set(k2, []);
+            rulesByResto.get(k2).push(rl);
+          }
+        }
+        if (rulesByResto.size === 0) return 0;
+
+        var idxResto = TARGET_HEADERS.indexOf('restaurant name');
+        var idxOrderDay = TARGET_HEADERS.indexOf('order day');
+        var idxItemTotal = TARGET_HEADERS.indexOf('item total');
+        var idxTotalFood = TARGET_HEADERS.indexOf('Total Food');
+        var idxDiscAmt = TARGET_HEADERS.indexOf('Discount Amount');
+        var idxDiscType = TARGET_HEADERS.indexOf('Discount Type');
+        var idxProvider = TARGET_HEADERS.indexOf('Discount Type Provider');
+        var idxFoodCat = TARGET_HEADERS.indexOf('Food Category');
+
+        var totalPlatTnd = 0;
+
+        for (var r = 0; r < deliveredRecords.length; r++) {
+          var c = deliveredRecords[r].cells;
+          var rawResto = String(c[idxResto] || '').trim().toLowerCase();
+          if (!rawResto) continue;
+          var candidateRules = rulesByResto.get(rawResto) || rulesByResto.get(normalizeText(rawResto));
+
+          var orderIso = parseOrderDayToIsoDate(c[idxOrderDay]);
+          var dTypeLower = String(c[idxDiscType] || '').toLowerCase();
+          var provLower = String(c[idxProvider] || '').toLowerCase();
+          var fCatLower = String(c[idxFoodCat] || '').toLowerCase();
+          var dAmt = purgerNombre(c[idxDiscAmt]);
+
+          var hasOfferOnOrder = dAmt > 0 || /(percentage|pourcentage|pack|discount)/i.test(dTypeLower) || /super\s*promo/i.test(fCatLower);
+          if (!hasOfferOnOrder) continue;
+
+          var matchedRule = null;
+          if (candidateRules && candidateRules.length > 0) {
+            for (var j = 0; j < candidateRules.length; j++) {
+              var cand = candidateRules[j];
+              if (orderIso) {
+                if (cand.startDate && orderIso < cand.startDate) continue;
+                if (cand.endDate && orderIso > cand.endDate) continue;
+              }
+              var tagLow = (cand.tag || '').toLowerCase();
+              if (tagLow === 'pack' && !/super\s*promo/i.test(fCatLower) && !/pack/i.test(dTypeLower)) continue;
+              if (tagLow === 'discount' && !/(percentage|pourcentage)/i.test(dTypeLower) && dAmt <= 0) continue;
+              matchedRule = cand;
+              break;
+            }
+          }
+
+          if (matchedRule) {
+            var itemTot = purgerNombre(c[idxItemTotal]);
+            var baseAmount = itemTot > 0 ? itemTot : (purgerNombre(c[idxTotalFood]) + dAmt);
+            var partPlatY = Math.min((matchedRule.partPct / 100) * baseAmount, dAmt);
+            totalPlatTnd += partPlatY;
+          }
+          // Sans règle : 100 % restaurant → part plateforme 0, rien à ajouter.
+        }
+
+        return Number(totalPlatTnd.toFixed(2));
+      }
+
       // Exposés pour les tests (même motif que yassirCalculerParticipationArticlesKool) :
       // coût de participation restaurant et commandes livrées du périmètre courant.
       window.yassirCalculerCoutParticipationOffresLivrees = calculerCoutParticipationOffresLivrees;
+      window.yassirCalculerCoutPlateformeOffresLivrees = calculerCoutPlateformeOffresLivrees;
       window.yassirGetDeliveredRecords = function () {
         var idxStatus = TARGET_HEADERS.indexOf('status');
         return state.marketRows.concat(state.foodRows).filter(function (rec) { return estCommandeLivree(rec.cells[idxStatus]); });

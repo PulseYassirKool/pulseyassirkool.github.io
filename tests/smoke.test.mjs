@@ -900,6 +900,10 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   // résiduel (5 − 3 = 2 → resto 0) : 1002 = 1.50 (article) + 1006 (Gamma,
   // règle 0 %, D 4) = 5.50, jamais plus que la remise totale (11.00).
   assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 5.5, 'KPI Participation Offres (coût restaurant)');
+  // Règle budget 2026-11-29 : le budget déduit la part PLATEFORME.
+  // 1002 : carte résiduel plateforme 2.00 + article plateforme 1.50 = 3.50 ;
+  // 1006 (0 %) : 0 ; 1007 (30 %, D 2) : plateforme 2.00. Total 5.50.
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 5.5, 'KPI budget Participation Offres (coût plateforme)');
 
   // Vue « Par article » : 1002 a un article remisé (Burger 15 → 12, discount 3.00,
   // plateforme 10 % × 15 = 1.50, resto 3.00 − 1.50 = 1.50) ; 1003 (Resto Beta, sans règle) a des
@@ -1025,6 +1029,8 @@ test('Kool : Bogof — participation telle quelle depuis la feuille Bogof (vue P
   assert.ok(bodyTxt.includes('Resto Beta'), 'Resto Beta absent en vue article Bogof');
   // KPI budget « Participation Offres » (coût restaurant) : 6 + 6,50 + 8 = 20,50.
   assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 20.5, 'KPI Participation Offres Bogof (coût restaurant)');
+  // Coût PLATEFORME (règle budget 2026-11-29) : 6 + 2,50 + 4 = 12,50.
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 12.5, 'KPI budget Participation Offres Bogof (coût plateforme)');
 
   // Vue « Toute la carte » : aucune règle carte pour Alpha/Beta → 0 offre.
   // Le Bogof ne doit PAS fuiter dans la vue carte.
@@ -1252,6 +1258,8 @@ test('Kool : Bogof bout en bout — article détail plus long que la règle (Feu
   assert.ok(bodyTxt.includes('Marsois'), 'Marsois absent en vue article Bogof');
   // KPI budget « Participation Offres » (coût restaurant) : 18 + 6 = 24.
   assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 24, 'KPI Participation Offres Bogof (cas réel)');
+  // Coût PLATEFORME (règle budget 2026-11-29) : 6 + 5 = 11.
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 11, 'KPI budget Participation Offres Bogof (coût plateforme, cas réel)');
 
   // Vue « Toute la carte » : aucune règle carte → 0 offre (le Bogof ne fuit pas).
   w.yassirSetParticipationView('carte');
@@ -1307,6 +1315,9 @@ test('Budget Kool : une remise Bogof + règle Toute la carte ne se compte pas de
   // Commande 1 (Bogof seule) : resto 18 (24 − 6) ; commande 2 (carte seule) :
   // resto 5 (10 − 10 % × 50). Total 23 — jamais plus que la remise totale (34).
   assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 23, 'coût restaurant budget Kool (Bogof + carte)');
+  // Coût PLATEFORME (règle budget 2026-11-29) : commande 1 Bogof 6 (carte résiduel 0)
+  // + commande 2 carte 5 (10 % × 50) = 11.
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 11, 'coût plateforme budget Kool (Bogof + carte)');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
@@ -1533,12 +1544,27 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
   // Classifieur client (règle des 7 jours) — test unitaire direct : l'archive
   // couvre oct.–nov. 2026, un écart > 7 jours est fréquent via les données
   // synchronisées (le test d'intégration ci-dessous a donc 1 réactivé).
-  assert.equal(w.yassirClassifierClientKool(1, '', '2026-11-16'), 'new', 'New Client = 1 → nouveau');
-  assert.equal(w.yassirClassifierClientKool(0, '2026-11-09', '2026-11-16'), 'returning', 'ancien, 7 jours exactement → retour (seuil > 7)');
-  assert.equal(w.yassirClassifierClientKool(0, '2026-11-08', '2026-11-16'), 'reactivated', 'ancien, 8 jours → réactivé');
-  assert.equal(w.yassirClassifierClientKool(0, '2026-10-20', '2026-11-16'), 'reactivated', 'ancien, 27 jours → réactivé');
-  assert.equal(w.yassirClassifierClientKool(0, '2026-09-10', '2026-11-16'), 'reactivated', 'ancien, 67 jours → réactivé');
-  assert.equal(w.yassirClassifierClientKool(0, '', '2026-11-16'), 'returning', 'ancien sans commande précédente → retour');
+  // Le classifieur se base sur l'historique (commande précédente / nombre de
+  // commandes / 2e commande), le drapeau feuille n'étant qu'un repli : le
+  // drapeau vaut 1 pour la 1re commande de presque tous les clients dans
+  // l'export, il ne peut donc pas être le critère principal.
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '', firstIso: '2026-11-16' }), 'new', 'New Client = 1, sans historique → nouveau (repli)');
+  assert.equal(w.yassirClassifierClientKool({ isNew: false, prevIso: '2026-11-09', firstIso: '2026-11-16' }), 'returning', 'ancien, 7 jours exactement → retour (seuil > 7)');
+  assert.equal(w.yassirClassifierClientKool({ isNew: false, prevIso: '2026-11-08', firstIso: '2026-11-16' }), 'reactivated', 'ancien, 8 jours → réactivé');
+  assert.equal(w.yassirClassifierClientKool({ isNew: false, prevIso: '2026-10-20', firstIso: '2026-11-16' }), 'reactivated', 'ancien, 27 jours → réactivé');
+  assert.equal(w.yassirClassifierClientKool({ isNew: false, prevIso: '2026-09-10', firstIso: '2026-11-16' }), 'reactivated', 'ancien, 67 jours → réactivé');
+  assert.equal(w.yassirClassifierClientKool({ isNew: false, prevIso: '', firstIso: '2026-11-16' }), 'returning', 'ancien sans commande précédente → retour (repli)');
+  // L'historique prime sur le drapeau : une commande précédente prouve que
+  // le client n'est pas nouveau, même si la feuille dit New Client = 1.
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '2026-11-08', firstIso: '2026-11-16' }), 'reactivated', 'drapeau 1 mais commande précédente à 8 jours → réactivé');
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '2026-11-09', firstIso: '2026-11-16' }), 'returning', 'drapeau 1 mais commande précédente à 7 jours → retour');
+  // Toute la période : pas de commande précédente possible (la 1re commande
+  // de la période est la 1re de l'archive) — le nombre de commandes décide.
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '', firstIso: '2026-11-16', orderCount: 1 }), 'new', '1 seule commande dans l\'archive → nouveau');
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '', firstIso: '2026-11-16', orderCount: 1, flagOld: true }), 'returning', '1 commande mais feuille dit ancien → retour');
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '', firstIso: '2026-11-16', orderCount: 3, secondIso: '2026-11-18' }), 'returning', 'plusieurs commandes, 2e à 2 jours → retour');
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '', firstIso: '2026-11-16', orderCount: 3, secondIso: '2026-11-24' }), 'reactivated', 'plusieurs commandes, 2e à 8 jours → réactivé');
+  assert.equal(w.yassirClassifierClientKool({ isNew: true, prevIso: '', firstIso: '2026-11-16', orderCount: 3, secondIso: '' }), 'returning', 'plusieurs commandes sans 2e date → retour (repli)');
 
   // Période courante W47 (16-22/11/2026).
   w.document.getElementById('filterDateStart').value = '2026-11-16';
@@ -1846,6 +1872,9 @@ test('Yassir : règle comptable — offre sans règle à 100 % restaurant (carte
 
   // KPI budget « Participation Offres » (coût restaurant) : A 0 + B 5 + C 8 + D 0 + E 4 = 17.
   assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 17, 'KPI Participation Offres Yassir (coût restaurant)');
+  // Coût PLATEFORME (règle budget 2026-11-29) : A 10 (10 % × 100) + B 0 (sans règle)
+  // + C 0 (0 %) + D 6 (20 % × 60, plafonné à 6) + E 0 (sans règle) = 16.
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 16, 'KPI budget Participation Offres Yassir (coût plateforme)');
 
   // Vue « Par article » : D (règle Super Promo 20 % : plateforme 6, resto 0),
   // E (sans règle : resto 4, plateforme 0). A, B, C sont exclus de cette vue.
@@ -2070,23 +2099,23 @@ test('Notifications Yassir : alerte Budget dépassé à 90 % puis 100 % (global)
     return w;
   };
 
-  // Budget global 10 TND, coût 17 → 170 % : alerte « Budget dépassé ».
+  // Budget global 10 TND, coût 16 (plateforme, règle budget 2026-11-29) → 160 % : alerte « Budget dépassé ».
   // (La cloche totale dépend du seed local — portefeuilles Yassir — on
   // vérifie le compteur Budget, indépendant du seed.)
   const w100 = await build(10);
-  assert.equal(w100.document.getElementById('notifCntBudget').textContent, '1', 'compteur Budget : 1 à 170 %');
+  assert.equal(w100.document.getElementById('notifCntBudget').textContent, '1', 'compteur Budget : 1 à 160 %');
   w100.yassirSetNotifCategoryFilter('BUDGET');
   assert.ok(w100.document.getElementById('yassirNotifListBody').textContent.includes('Budget dépassé'), 'alerte Budget dépassé absente');
 
-  // Budget global 18 TND, coût 17 → 94 % : alerte « Budget à 90 % ».
-  const w90 = await build(18);
+  // Budget global 17 TND, coût 16 → 94 % : alerte « Budget à 90 % ».
+  const w90 = await build(17);
   assert.equal(w90.document.getElementById('notifCntBudget').textContent, '1', 'compteur Budget : 1 à 94 %');
   w90.yassirSetNotifCategoryFilter('BUDGET');
   assert.ok(w90.document.getElementById('yassirNotifListBody').textContent.includes('Budget à 90 %'), 'alerte Budget à 90 % absente');
 
-  // Budget global 100 TND, coût 17 → 17 % : aucune alerte budget.
+  // Budget global 100 TND, coût 16 → 16 % : aucune alerte budget.
   const wOk = await build(100);
-  assert.equal(wOk.document.getElementById('notifCntBudget').textContent, '0', 'compteur Budget : 0 à 17 %');
+  assert.equal(wOk.document.getElementById('notifCntBudget').textContent, '0', 'compteur Budget : 0 à 16 %');
   wOk.yassirSetNotifCategoryFilter('BUDGET');
   assert.ok(!wOk.document.getElementById('yassirNotifListBody').textContent.includes('Budget'), 'alerte Budget présente à tort');
 
@@ -2162,8 +2191,9 @@ test('Carte profil : budget global pour un compte sans budget personnel, « — 
     return w;
   };
   const cardTxt = (w, id) => w.document.getElementById(id).textContent;
-  // Dépenses simulées : Omar LR&LG 15 + offres 0 = 15 ; Nour 0 + 5 = 5 ;
-  // Eya 0 + 20 = 20 ; global LR&LG 15, offres 25, total 40.
+  // Dépenses simulées (règle budget 2026-11-29, part plateforme) : Omar LR&LG 15
+  // + offres 0 = 15 ; Nour 0 + 0 = 0 (sans règle → plateforme 0) ; Eya 0 + 0 = 0
+  // (sans règle → plateforme 0) ; global LR&LG 15, offres 0, total 15.
   const rowsStd = [
     { jours: 3, resto: 'Resto Test Omar', itemTot: 100, remise: 0, origDeliv: 20, deliv: 5 },
     { jours: 3, resto: 'Resto Test Nour', itemTot: 50, remise: 5, origDeliv: 10, deliv: 10 },
@@ -2178,9 +2208,9 @@ test('Carte profil : budget global pour un compte sans budget personnel, « — 
   assert.equal(cardTxt(wA, 'profileBudgetLabel'), 'Budget global :', 'libellé (a)');
   assert.equal(cardTxt(wA, 'profileBudgetTnd'), '1500.00 TND', 'budget global (a)');
   assert.equal(cardTxt(wA, 'profileLrLgTnd'), '15.00 TND (1.0%)', 'LR&LG global (a)');
-  assert.equal(cardTxt(wA, 'profileOfferPartTnd'), '25.00 TND (1.7%)', 'offres global (a)');
-  assert.equal(cardTxt(wA, 'profileLrLgVsBudgetAmPct'), '2.7%', '% global (a)');
-  assert.equal(cardTxt(wA, 'profileRemainingBudgetTnd'), '1460.00 TND', 'reste global (a)');
+  assert.equal(cardTxt(wA, 'profileOfferPartTnd'), '0.00 TND (0.0%)', 'offres global (a)');
+  assert.equal(cardTxt(wA, 'profileLrLgVsBudgetAmPct'), '1.0%', '% global (a)');
+  assert.equal(cardTxt(wA, 'profileRemainingBudgetTnd'), '1485.00 TND', 'reste global (a)');
 
   // (b) AM avec sa propre ligne de budget -> son budget, comportement inchangé.
   const wB = await build(budgets, 'omar.beldi', 'Omar-Test-12345', rowsStd);
@@ -2201,14 +2231,16 @@ test('Carte profil : budget global pour un compte sans budget personnel, « — 
   assert.equal(cardTxt(wC, 'profileLrLgTnd'), '15.00 TND', 'LR&LG sans % (c)');
   assert.ok(!wC.document.getElementById('lmdProfileBudgetCard').textContent.includes('-'), 'signe négatif présent (c)');
 
-  // (c2) Cas exact de la capture : dépenses 57 278,79 + 42 637,00, budget 0
-  // -> plus jamais -99 915,79. (Resto sans règle : remise à 100 % restaurant.)
+  // (c2) Cas exact de la capture : LR&LG 57 278,79 + remise 42 637,00,
+  // budget 0 -> plus jamais -99 915,79. (Resto sans règle : remise à 100 %
+  // restaurant, mais la part PLATEFORME déduite du budget vaut 0 — règle
+  // budget 2026-11-29 — donc la carte affiche offres 0,00 et reste « — ».)
   const wD = await build({ byAm: {}, global: 0 }, 'ahmed.marrouki', 'Ahmed-Test-12345', [
     { jours: 2, resto: 'Resto Test Nour', itemTot: 42637, remise: 42637, origDeliv: 57278.79, deliv: 0 }
   ]);
   wD.yassirSelectAmFilter('Nour Ali');
   assert.equal(cardTxt(wD, 'profileLrLgTnd'), '57278.79 TND', 'LR&LG capture (c2)');
-  assert.equal(cardTxt(wD, 'profileOfferPartTnd'), '42637.00 TND', 'offres capture (c2)');
+  assert.equal(cardTxt(wD, 'profileOfferPartTnd'), '0.00 TND', 'offres capture (c2)');
   assert.equal(cardTxt(wD, 'profileRemainingBudgetTnd'), '—', 'reste « — » capture (c2)');
   assert.ok(!wD.document.getElementById('lmdProfileBudgetCard').textContent.includes('-99915.79'), 'reste -99915.79 toujours présent (c2)');
 
@@ -2302,14 +2334,17 @@ test('Cartes Portefeuilles : budget AM, budget global, « — » si aucun budget
   const nourA = carte(wA, 'Nour Ali');
   assert.ok(nourA.textContent.includes('Budget AM (TND)'), 'libellé Nour (a)');
   assert.ok(nourA.textContent.includes('500.00 TND'), 'budget Nour (a)');
-  assert.ok(nourA.textContent.includes('495.00 TND'), 'reste Nour (a)');
-  assert.ok(nourA.textContent.includes('5.00 TND (1.0%)'), 'offres Nour (a)');
+  // Règle budget 2026-11-29 (part plateforme) : Nour n'a AUCUNE règle Offre
+  // (Yassir sans règle = 100 % restaurant) → part plateforme 0, reste 500.
+  assert.ok(nourA.textContent.includes('500.00 TND'), 'reste Nour (a)');
+  assert.ok(nourA.textContent.includes('0.00 TND (0.0%)'), 'offres Nour (a)');
   const eyaA = carte(wA, 'Eya Majdoub');
   assert.ok(eyaA.textContent.includes('Budget global (TND)'), 'libellé Eya = global (a) : ' + eyaA.textContent.slice(0, 400));
   assert.ok(eyaA.textContent.includes('1500.00 TND'), 'budget global Eya (a)');
-  assert.ok(eyaA.textContent.includes('1480.00 TND'), 'reste Eya = global − ses 20 (a)');
-  assert.ok(eyaA.textContent.includes('20.00 TND (1.3%)'), 'offres Eya (a)');
-  assert.ok(eyaA.textContent.includes('1.3 %'), '% Eya (a)');
+  // Eya sans règle non plus → part plateforme 0, reste = global 1500.
+  assert.ok(eyaA.textContent.includes('1500.00 TND'), 'reste Eya = global (a)');
+  assert.ok(eyaA.textContent.includes('0.00 TND (0.0%)'), 'offres Eya (a)');
+  assert.ok(eyaA.textContent.includes('0.0 %'), '% Eya (a)');
   assert.ok(!wA.document.getElementById('amSummaryCardsGrid').textContent.includes('-'), 'signe négatif dans les cartes (a)');
 
   // (b) Aucun budget chargé -> « — » partout, jamais 0,00 ni reste négatif.
@@ -2869,7 +2904,10 @@ test('Fenêtre active : décembre accepté, mai rejeté', () => {
 // (alerte « Budget à 90 % »), Global 114 % (alerte « Budget dépassé »).
 test('Notifications Kool : alerte Budget à 90 % avec les budgets Kool', async () => {
   const w = bootKool({ data: koolCsvDataDeck, comm: koolCsvCommDeck, port: koolCsvPortDeck });
-  w.localStorage.setItem('kool_vf_budget_v1', JSON.stringify({ byAm: { 'Omar Beldi': 25 }, global: 25 }));
+  // Budgets (règle budget 2026-11-29, part plateforme) : Omar Utilisé 28,50
+  // (LR&LG 21 + plateforme 7,50) → 95 % avec budget 30 ; Global Utilisé 33,50
+  // (LR&LG 26 + plateforme 7,50) → 134 % avec budget 25.
+  w.localStorage.setItem('kool_vf_budget_v1', JSON.stringify({ byAm: { 'Omar Beldi': 30 }, global: 25 }));
   // Feuille Budget illisible : le budget préréglé survit à la synchro auto.
   googleFailTabs.add('Budget');
   await login(w, 'proprio', 'Proprio-Test-123');
@@ -2883,8 +2921,8 @@ test('Notifications Kool : alerte Budget à 90 % avec les budgets Kool', async (
   assert.equal(w.document.getElementById('notifCntBudget').textContent, '2', 'compteur Budget Kool : 2 (Global + Omar)');
   w.yassirSetNotifCategoryFilter('BUDGET');
   const budTxt = w.document.getElementById('yassirNotifListBody').textContent;
-  assert.ok(budTxt.includes('Budget à 90 %'), 'alerte Budget Kool à 90 % absente (Omar 94 %)');
-  assert.ok(budTxt.includes('Budget dépassé'), 'alerte Budget Kool dépassé absente (Global 114 %)');
+  assert.ok(budTxt.includes('Budget à 90 %'), 'alerte Budget Kool à 90 % absente (Omar 95 %)');
+  assert.ok(budTxt.includes('Budget dépassé'), 'alerte Budget Kool dépassé absente (Global 134 %)');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 

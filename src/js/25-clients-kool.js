@@ -5,19 +5,24 @@
          et « new client » (New Client, col. AG : 1 = nouveau, 0 = ancien) —
          remplies par le normaliseur Kool (24-multi-marque.js).
          DÉFINITIONS (affichées dans le panneau) :
-         - Nouveau : New Client = 1 sur la première commande livrée du client
-           dans la période filtrée.
-         - Retour : New Client = 0 et commande précédente dans l'archive
-           moins de 7 jours avant la première commande de la période.
-         - Réactivé : New Client = 0 et commande précédente dans l'archive
-           plus de 7 jours avant la première commande de la période
-           (seuil de 7 jours).
-         Comptage par client distinct, sur les commandes livrées Food
-         uniquement, dans la période filtrée (filtre de date + filtre AM).
-         La commande précédente est cherchée dans l'archive chargée
-         (oct.–nov. 2026) : avec une archive qui couvre 2 mois, un
-         écart de plus de 7 jours est fréquent — les réactivés sont donc
-         bien remplis.
+         - Nouveau : le client n'a qu'UNE SEULE commande livrée dans l'archive
+           (il n'est jamais revenu), sauf si la feuille dit explicitement
+           ancien (New Client = 0) → retour.
+         - Retour : commande précédente dans l'archive moins de 7 jours avant
+           la première commande de la période, ou 2e commande de la période
+           moins de 7 jours après la 1re (client revenu dans la période).
+         - Réactivé : commande précédente dans l'archive plus de 7 jours
+           avant la première commande de la période, ou 2e commande de la
+           période plus de 7 jours après la 1re (seuil de 7 jours).
+         IMPORTANT : la classification ne se base PLUS sur le drapeau
+         « New Client » de la feuille comme critère principal — ce drapeau
+         vaut 1 pour la première commande de presque tous les clients dans
+         l'export (49 479 « nouveaux » / 1 retour / 0 réactivé sur toute la
+         période, ce qui est impossible avec 95 627 livraisons). Elle se base
+         sur l'historique réel des commandes (nombre de commandes et écarts
+         entre commandes). Le drapeau ne sert plus que de repli quand
+         l'archive ne donne aucune information (1 seule commande, pas de
+         commande précédente).
          Par zone : ville du portefeuille (Area) — les zones du deck
          (Banlieue Nord/Sud, Bardo & CV…) ne correspondent pas aux villes,
          aucun mapping n'est inventé.
@@ -26,15 +31,43 @@
       var koolClientsCache = { key: '', result: null };
 
       // Classifie un client : 'new' | 'returning' | 'reactivated'.
-      // isNew : New Client = 1. prevIso : date ISO de la commande précédente
-      // dans l'archive ('' si aucune). firstIso : date ISO de la première
-      // commande livrée du client dans la période.
-      function classifierClientKool(isNew, prevIso, firstIso) {
-        if (isNew) return 'new';
+      // opts : { isNew, flagOld, prevIso, firstIso, orderCount, secondIso }.
+      // - prevIso : date ISO de la commande précédente dans l'archive ('' si
+      //   aucune). firstIso : date ISO de la première commande livrée du
+      //   client dans la période. orderCount : nombre de commandes livrées
+      //   du client dans l'archive. secondIso : date ISO de la 2e commande
+      //   livrée du client dans la période ('' si une seule).
+      // - isNew : drapeau « New Client » = 1 sur la 1re commande de la
+      //   période. flagOld : drapeau = 0 explicitement (ancien client).
+      // Règle (historique d'abord, drapeau feuille en repli seulement) :
+      //  1. prevIso existe → écart prevIso→firstIso (> 7 j = réactivé).
+      //  2. sinon, 1 seule commande dans l'archive → nouveau (sauf
+      //     flagOld explicite → retour).
+      //  3. sinon (plusieurs commandes, toutes dans la période) → écart
+      //     1re→2e commande de la période (> 7 j = réactivé, sinon retour).
+      //  4. repli (sans orderCount) → drapeau feuille.
+      function classifierClientKool(opts) {
+        var o = opts || {};
+        var prevIso = o.prevIso || '';
+        var firstIso = o.firstIso || '';
         if (prevIso && firstIso) {
           var gap = diffDaysBetweenIso(prevIso, firstIso);
-          if (gap !== null && gap > KOOL_CLIENT_REACTIVATION_DAYS) return 'reactivated';
+          if (gap !== null) return gap > KOOL_CLIENT_REACTIVATION_DAYS ? 'reactivated' : 'returning';
         }
+        var orderCount = (typeof o.orderCount === 'number') ? o.orderCount : null;
+        if (orderCount !== null) {
+          if (orderCount <= 1) {
+            if (o.flagOld) return 'returning';
+            return 'new';
+          }
+          var secondIso = o.secondIso || '';
+          if (firstIso && secondIso) {
+            var gap2 = diffDaysBetweenIso(firstIso, secondIso);
+            if (gap2 !== null) return gap2 > KOOL_CLIENT_REACTIVATION_DAYS ? 'reactivated' : 'returning';
+          }
+          return 'returning';
+        }
+        if (o.isNew) return 'new';
         return 'returning';
       }
       window.yassirClassifierClientKool = classifierClientKool;
@@ -70,23 +103,35 @@
           var iso = parseOrderDayToIsoDate(c[idxOrderDay]);
           if (!iso) continue;
           var isNew = hasClientData && Number(c[idxNewClient]) === 1;
+          // Drapeau « New Client » explicite (1 / 0 / vide) sur la 1re
+          // commande : sert de repli seulement (voir classifierClientKool).
+          var flagRaw = hasClientData ? c[idxNewClient] : '';
+          var flagOld = (flagRaw === 0 || flagRaw === '0');
           var area = String(c[idxArea] || c[idxCity] || '').trim();
           var resto = String(c[idxResto] || '').trim();
           var entry = byClient.get(clientId);
           if (!entry) {
-            byClient.set(clientId, { clientId: clientId, firstIso: iso, isNew: isNew, area: area, resto: resto });
+            byClient.set(clientId, { clientId: clientId, firstIso: iso, isNew: isNew, flagOld: flagOld, area: area, resto: resto });
           } else if (iso < entry.firstIso) {
             entry.firstIso = iso;
             entry.isNew = isNew;
+            entry.flagOld = flagOld;
             entry.area = area;
             entry.resto = resto;
           } else if (iso === entry.firstIso && isNew) {
             entry.isNew = true;
+            entry.flagOld = false;
           }
         }
 
-        // 2. Dernière commande livrée AVANT la première de la période, dans l'archive complète.
+        // 2. Pour chaque client : dernière commande livrée AVANT la première
+        // de la période, nombre total de commandes livrées dans l'archive,
+        // et 2e commande livrée APRÈS la première de la période — le tout
+        // dans l'archive complète. Ces trois valeurs alimentent le
+        // classifieur (historique réel, pas le drapeau feuille).
         var prevByClient = new Map();
+        var countByClient = new Map();
+        var nextByClient = new Map();
         if (state.rawSourceRows && state.rawSourceRows.length > 1) {
           var hdrs = state.rawSourceRows[0].map(function (h) { return h !== null && h !== undefined ? String(h).trim().toLowerCase() : ''; });
           var aIdxClient = hdrs.indexOf('customer id');
@@ -108,10 +153,15 @@
               }
               var aIso = parseOrderDayToIsoDate(aRow[aIdxDay]);
               if (!aIso) continue;
+              countByClient.set(aClient, (countByClient.get(aClient) || 0) + 1);
               var firstIso = byClient.get(aClient).firstIso;
-              if (aIso >= firstIso) continue;
-              var prev = prevByClient.get(aClient);
-              if (!prev || aIso > prev) prevByClient.set(aClient, aIso);
+              if (aIso < firstIso) {
+                var prev = prevByClient.get(aClient);
+                if (!prev || aIso > prev) prevByClient.set(aClient, aIso);
+              } else if (aIso > firstIso) {
+                var nxt = nextByClient.get(aClient);
+                if (!nxt || aIso < nxt) nextByClient.set(aClient, aIso);
+              }
             }
           }
         }
@@ -121,7 +171,14 @@
         var byAreaMap = new Map();
         var byRestoMap = new Map();
         byClient.forEach(function (entry) {
-          var kind = classifierClientKool(entry.isNew, prevByClient.get(entry.clientId) || '', entry.firstIso);
+          var kind = classifierClientKool({
+            isNew: entry.isNew,
+            flagOld: entry.flagOld,
+            prevIso: prevByClient.get(entry.clientId) || '',
+            firstIso: entry.firstIso,
+            orderCount: countByClient.has(entry.clientId) ? countByClient.get(entry.clientId) : null,
+            secondIso: nextByClient.get(entry.clientId) || ''
+          });
           if (kind === 'new') totals.nouveaux++;
           else if (kind === 'reactivated') totals.reactives++;
           else totals.retours++;
