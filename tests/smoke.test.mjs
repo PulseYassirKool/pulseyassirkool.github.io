@@ -1891,6 +1891,48 @@ test('Yassir : règle comptable — offre sans règle à 100 % restaurant (carte
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+test('Yassir : CA Market = 5 % du CA restaurant (sans taux personnalisé ni CA précalculé)', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+
+  const makeXlsxFile = (aoa, sheetName, fileName) => {
+    const wb = w.XLSX.utils.book_new();
+    w.XLSX.utils.book_append_sheet(wb, w.XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    const buf = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return new w.File([buf], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+
+  // Ligne Market : services « Market », net = brut (amount to restaurant =
+  // item total, comme les vraies données Market) → sans le correctif, le
+  // repli « caRestaurant − amountToRest » donnait CA = 0 ; avec le correctif
+  // (commission Market fixe 5 %, décision 2026-11-29), CA = 5 % × 100 = 5.
+  // Le nom du restaurant ne contient pas « market » : c'est la colonne
+  // « services » qui déclenche la branche. Ligne Food témoin, même net =
+  // brut → le repli donne CA = 0 (pas de commission) : le Market doit s'en
+  // distinguer.
+  const marketRow = yassirRow('16/11/2026', 'YAF-MKT1', 'Resto MKT1', 100, 0, '', '');
+  marketRow[TARGET_HEADERS_TEST.indexOf('services')] = 'Market';
+  marketRow[TARGET_HEADERS_TEST.indexOf('amount to restaurant')] = 100;
+  const foodRow = yassirRow('16/11/2026', 'YAF-FOOD1', 'Resto Food Test', 100, 0, '', '');
+  foodRow[TARGET_HEADERS_TEST.indexOf('amount to restaurant')] = 100;
+
+  const dataAoa = [TARGET_HEADERS_TEST.slice(), marketRow, foodRow];
+  const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp.xlsx');
+  w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
+  await waitFor(() => w.document.getElementById('filterWeekSelect').value.endsWith('|S47'));
+  w.yassirApplyDatePreset('ALL');
+  // GMV = mock YAF-1 (100) + YAF-2 (60) + Market (100) + Food (100) = 360.
+  await waitFor(() => w.document.getElementById('kpiGmvLivrees').textContent === '360,00 TND');
+
+  const idxCA = TARGET_HEADERS_TEST.indexOf('CA');
+  const idxOid = TARGET_HEADERS_TEST.indexOf('order id');
+  const byOid = {};
+  w.yassirGetDeliveredRecords().forEach((rec) => { byOid[rec.cells[idxOid]] = rec.cells[idxCA]; });
+  assert.equal(byOid['YAF-MKT1'], 5, 'CA Market = 5 % × 100 (commission Market fixe)');
+  assert.equal(byOid['YAF-FOOD1'], 0, 'CA Food témoin (net = brut, sans commission) = 0');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 // ---- Notifications (étapes 1 et 2) ----
 // Données Kool 16-22/11/2026 (ref = 22/11, aujourd'hui = 26/11 → données vieilles de 4 jours) :
 // Alpha (1 livrée/jour, offre qui se termine le 23/11), Beta (dernière livrée le 17/11 → 0 cmd),

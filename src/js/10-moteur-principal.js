@@ -342,6 +342,16 @@
           var currentRestNameNormSpace = currentRestName.replace(/\s+/g, ' ').trim();
           var idxExistingCommCa = colMapping['commission ca'];
           var hasPrecomputedCommCa = idxExistingCommCa !== -1 && sourceRow[idxExistingCommCa] !== '' && sourceRow[idxExistingCommCa] !== null && sourceRow[idxExistingCommCa] !== undefined;
+          // Market Yassir : taux de commission fixe 5 % (décision utilisateur
+          // 2026-11-29). Sans CA précalculé ni taux personnalisé, une commande
+          // Market tombait dans le repli « caRestaurant − amountToRest » qui
+          // vaut ~0 (le net = brut pour le Market) → le CA n'affichait que le
+          // Food. Même test que la répartition Market/Food plus bas (colonne
+          // « services » ou nom du restaurant).
+          var serviceValCa = idxServices !== -1 && sourceRow[idxServices] !== undefined && sourceRow[idxServices] !== null
+            ? String(sourceRow[idxServices]).trim().toLowerCase()
+            : '';
+          var isMarketRow = serviceValCa.includes('mg market') || serviceValCa.includes('market') || currentRestName.includes('mg market') || currentRestName.includes('market');
           var commCa = 0;
           var caFinal = 0;
           if (hasPrecomputedCA && !isKoolBrand) {
@@ -357,6 +367,10 @@
             // Si le restaurant Kool n'a pas de taux dans le fichier Commissions Kool, CA = 0 (et alerte dédiée au proprio)
             commCa = 0;
             caFinal = 0;
+          } else if (isMarketRow) {
+            // Market Yassir sans taux personnalisé : commission fixe 5 %.
+            commCa = 5;
+            caFinal = (commCa * caRestaurant) / 100;
           } else {
             caFinal = caRestaurant - amountToRest;
             commCa = totalFoodVF > 0 ? (caFinal / totalFoodVF) * 100 : 0;
