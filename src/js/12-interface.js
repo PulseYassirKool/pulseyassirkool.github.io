@@ -18,6 +18,12 @@
       // change qu'avec les données (révision) ou le filtre AM effectif.
       var _cancCountCache = { key: '', count: 0 };
 
+      // Dernier AM pour lequel le défaut du périmètre Global Analysis a été
+      // appliqué : on reconstruit le défaut quand l'AM change (passer à Eya
+      // applique « Tous services »), on préserve le choix manuel tant qu'on
+      // reste sur le même AM.
+      var _lastGaScopeAm = null;
+
       function renderAmFilterPills() {
         var container = document.getElementById('amQuickFilterPills');
         if (!container) return;
@@ -266,8 +272,20 @@
             gaScopeEl.innerHTML = '<option value="FOOD" selected>Food VF uniquement</option>';
             gaScopeEl.disabled = true;
           } else {
-            if (gaScopeEl.options.length === 1) {
-              gaScopeEl.innerHTML = '<option value="FOOD">Food VF uniquement</option><option value="ALL">Tous services (Food + Market)</option>';
+            // Reconstruire le défaut quand l'AM change (passer à Eya applique
+            // « Tous services ») ; préserver le choix manuel tant qu'on reste
+            // sur le même AM. L'ancien garde « options.length === 1 » ne
+            // suffisait pas : après un premier affichage en Global (Food),
+            // passer à Eya ne changeait plus le défaut.
+            if (_lastGaScopeAm !== activeFilter) {
+              // « Tous services » par défaut UNIQUEMENT pour Eya Majdoub (AM
+              // Market : 3 439 Market contre 61 Food — le défaut « Food VF
+              // uniquement » cachait presque toute son activité du tableau
+              // hebdomadaire). Les autres AM restent sur « Food VF
+              // uniquement » (décision utilisateur 2026-11-29).
+              var isEyaView = (activeFilter === 'Eya Majdoub');
+              gaScopeEl.innerHTML = '<option value="FOOD"' + (isEyaView ? '' : ' selected') + '>Food VF uniquement</option><option value="ALL"' + (isEyaView ? ' selected' : '') + '>Tous services (Food + Market)</option>';
+              _lastGaScopeAm = activeFilter;
             }
             gaScopeEl.disabled = false;
           }

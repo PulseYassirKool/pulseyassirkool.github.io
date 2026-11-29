@@ -1933,6 +1933,36 @@ test('Yassir : CA Market = 5 % du CA restaurant (sans taux personnalisé ni CA p
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+test('Yassir : Global Analysis — périmètre « Tous services » par défaut pour Eya uniquement, « Food » pour les autres AM', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // Attendre la fin de la connexion (loginScreen masqué = currentUser posé,
+  // sinon yassirSelectAmFilter retourne immédiatement sans rien faire).
+  await waitFor(() => w.document.getElementById('loginScreen').classList.contains('hidden'));
+  const scope = () => w.document.getElementById('globalAnalysisServiceScope');
+  // Le select existe dès le HTML avec les 2 options ; le défaut est appliqué
+  // par mettreAJourInterface (proprio, vue Global → Food).
+  await waitFor(() => scope() && scope().options.length === 2);
+  assert.equal(scope().value, 'FOOD', 'défaut Global (proprio) = Food VF uniquement');
+
+  // Eya Majdoub (AM Market) → « Tous services » par défaut : sinon son
+  // Market (3 439 cmd) est invisible du tableau hebdomadaire (décision
+  // utilisateur 2026-11-29 : Tous services pour Eya uniquement).
+  w.yassirSelectAmFilter('Eya Majdoub');
+  assert.equal(scope().value, 'ALL', 'défaut Eya = Tous services (Food + Market)');
+
+  // Un autre AM → retour à « Food » par défaut.
+  w.yassirSelectAmFilter('Omar Beldi');
+  assert.equal(scope().value, 'FOOD', 'défaut Omar = Food VF uniquement');
+
+  // Revenir à Eya réapplique le défaut « Tous services » (le changement
+  // d'AM reconstruit le défaut ; le choix manuel est préservé tant qu'on
+  // reste sur le même AM).
+  w.yassirSelectAmFilter('Eya Majdoub');
+  assert.equal(scope().value, 'ALL', 'retour Eya = Tous services à nouveau');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 // ---- Notifications (étapes 1 et 2) ----
 // Données Kool 16-22/11/2026 (ref = 22/11, aujourd'hui = 26/11 → données vieilles de 4 jours) :
 // Alpha (1 livrée/jour, offre qui se termine le 23/11), Beta (dernière livrée le 17/11 → 0 cmd),
