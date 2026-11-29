@@ -868,12 +868,20 @@
             if (evK) {
               var dAmtK = purgerNombre(ck[idxDiscAmtK]);
               if (evK.isPromoRestaurant) {
-                // Coût restaurant « Toute la carte » : remise réelle − part plateforme.
-                // Base = BRUT avant remise : item total (J + L) ; sinon Total Food VF (J, net) + remise (L).
+                // La remise de la commande (D) inclut les remises des lignes
+                // articles (Bogof, Pack…) déjà comptées par la branche
+                // article ci-dessous : la branche « Toute la carte » ne
+                // s'applique qu'au RÉSIDUEL de D non attribué aux lignes
+                // articles — sinon la même remise est comptée deux fois dans
+                // le budget (correctif 2026-11-29 : The Hood, règle carte
+                // 10 % + Bogof, donnait 42,2 pour une remise réelle de 34).
+                // Coût restaurant « Toute la carte » : remise résiduelle −
+                // part plateforme (partPct points du brut, plafonnée).
+                var dCarteK = Math.max(0, dAmtK - (evK.articleDiscountTnd || 0));
                 var brutValK = purgerNombre(ck[idxItemK]);
                 if (!(brutValK > 0)) brutValK = (purgerNombre(ck[idxGmvK]) || 0) + dAmtK;
-                var partPlatK = Math.min((evK.partPct / 100) * brutValK, dAmtK);
-                totalPartKool += Math.max(0, dAmtK - partPlatK);
+                var partPlatK = Math.min((evK.partPct / 100) * brutValK, dCarteK);
+                totalPartKool += Math.max(0, dCarteK - partPlatK);
               }
               if (evK.isPromoArticle) {
                 totalPartKool += evK.articlePartTnd;

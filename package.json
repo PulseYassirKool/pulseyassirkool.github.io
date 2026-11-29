@@ -12,6 +12,8 @@
     "test:smoke": "vite build --config vite.test.config.js && node --test --test-force-exit tests/smoke.test.mjs"
   },
   "dependencies": {
+    "@capacitor/cli": "8.6.3",
+    "@capacitor/core": "8.6.3",
     "@fontsource/plus-jakarta-sans": "^5.1.0",
     "@fortawesome/fontawesome-free": "^6.5.2",
     "chart.js": "4.4.3",

@@ -230,16 +230,53 @@
         return totalLines;
       }
 
+      // Restauration des détails articles Kool depuis IndexedDB (correctif
+      // 2026-11-29) : la copie IndexedDB ne prend le dessus que si elle est
+      // plus complète que celle déjà en mémoire, et jamais si une synchro
+      // vient de charger des données fraîches dans cette session (drapeau
+      // koolOrderItemsFreshFromSync — sinon des données fraîches plus petites
+      // après nettoyage du fichier seraient écrasées par l'ancienne copie).
+      // Si IndexedDB est vide mais que localStorage a des données valides,
+      // on les migre vers IndexedDB pour le prochain chargement.
+      function restoreKoolOrderItemsFromIndexedDb(lsRows) {
+        if (typeof loadKoolOrderItemsFromIndexedDb !== 'function') return Promise.resolve('unavailable');
+        return loadKoolOrderItemsFromIndexedDb().then(function (rec) {
+          if (rec && rec.rows && rec.rows.length > 1) {
+            if (window.koolOrderItemsFreshFromSync) return 'kept';
+            var currentCount = window.koolOrderItemsRawCount || 0;
+            if (currentCount === 0 || (rec.rows.length - 1) > currentCount) {
+              indexKoolOrderItemsRows(rec.rows);
+              if (typeof currentUser !== 'undefined' && currentUser && typeof executerTraitementMetier === 'function') {
+                try { executerTraitementMetier(); } catch (e) {}
+              }
+              return 'idb';
+            }
+            return 'kept';
+          }
+          if (lsRows && lsRows.length > 1 && !window.koolOrderItemsFreshFromSync && typeof saveKoolOrderItemsToIndexedDb === 'function') {
+            try { saveKoolOrderItemsToIndexedDb(lsRows); } catch (e) {}
+          }
+          return 'none';
+        }).catch(function () { return 'error'; });
+      }
+      window.yassirRestoreKoolOrderItemsFromIndexedDb = restoreKoolOrderItemsFromIndexedDb;
+
       (function restoreKoolOrderItemsFromStore() {
+        var lsRows = null;
         try {
           var rawItems = safeGet('kool_vf_order_items_v1');
           if (rawItems) {
             var parsed = JSON.parse(rawItems);
             if (Array.isArray(parsed) && parsed.length > 1) {
+              lsRows = parsed;
               indexKoolOrderItemsRows(parsed);
             }
           }
         } catch (e) {}
+        // IndexedDB (correctif 2026-11-29) : les détails ne tiennent pas en
+        // localStorage — la restauration est asynchrone et ne bloque pas le
+        // chargement de la page.
+        try { restoreKoolOrderItemsFromIndexedDb(lsRows); } catch (e) {}
       })();
 
       var brandArchives = {
@@ -902,6 +939,13 @@
             var lightOrderItemsRows = filtrerLignesArticlesKoolSansExtraZero(orderItemsRows);
             orderItemsCount = indexKoolOrderItemsRows(lightOrderItemsRows);
             try { safeSet('kool_vf_order_items_v1', JSON.stringify(lightOrderItemsRows)); } catch (e) {}
+            // Persistance IndexedDB (correctif 2026-11-29) : le JSON dépasse
+            // la limite localStorage — sans cela, les détails ne survivent
+            // pas au rechargement. Best-effort : ne bloque jamais la fin de
+            // synchro. Jamais d'écrasement avec des données vides (garde
+            // orderItemsCount > 0, comme pour localStorage).
+            window.koolOrderItemsFreshFromSync = orderItemsCount > 0;
+            try { if (orderItemsCount > 0 && typeof saveKoolOrderItemsToIndexedDb === 'function') saveKoolOrderItemsToIndexedDb(lightOrderItemsRows); } catch (e) {}
           }
 
           // A. Commissions Kool (filtre colonne APP = Kool)

@@ -66,6 +66,47 @@
         }).catch(function () { return null; });
       }
 
+      // Détails articles Kool en IndexedDB (correctif 2026-11-29) : le JSON
+      // des détails (~130 000 lignes) dépasse la limite localStorage
+      // (quelques Mo) — safeSet avale l'erreur de quota en silence et les
+      // détails ne survivaient qu'en mémoire vive, si bien qu'après
+      // rechargement la vue Bogof retombait sur les anciens détails octobre
+      // (The Hood seul). Même base et même store que l'archive Data, clé
+      // dédiée « kool_order_items_v1 ». Ne rejette jamais : en cas d'échec
+      // (IndexedDB indisponible), l'appelant garde le repli localStorage.
+      var KOOL_ORDER_ITEMS_IDB_KEY = 'kool_order_items_v1';
+
+      function saveKoolOrderItemsToIndexedDb(rows) {
+        if (!rows || rows.length < 2) return Promise.resolve(false);
+        return openYassirArchiveDb().then(function (db) {
+          return new Promise(function (resolve) {
+            var tx = db.transaction(YASSIR_IDB_CONFIG.STORE_NAME, 'readwrite');
+            var store = tx.objectStore(YASSIR_IDB_CONFIG.STORE_NAME);
+            store.put({ rows: rows, savedAt: new Date().toISOString() }, KOOL_ORDER_ITEMS_IDB_KEY);
+            tx.oncomplete = function () { resolve(true); };
+            tx.onerror = function () { resolve(false); };
+          });
+        }).catch(function () { return false; });
+      }
+
+      function loadKoolOrderItemsFromIndexedDb() {
+        return openYassirArchiveDb().then(function (db) {
+          return new Promise(function (resolve) {
+            var tx = db.transaction(YASSIR_IDB_CONFIG.STORE_NAME, 'readonly');
+            var store = tx.objectStore(YASSIR_IDB_CONFIG.STORE_NAME);
+            var req = store.get(KOOL_ORDER_ITEMS_IDB_KEY);
+            req.onsuccess = function (ev) {
+              var rec = ev.target.result;
+              resolve(rec && Array.isArray(rec.rows) && rec.rows.length > 1 ? rec : null);
+            };
+            req.onerror = function () { resolve(null); };
+          });
+        }).catch(function () { return null; });
+      }
+
+      window.yassirSaveKoolOrderItemsToIndexedDb = saveKoolOrderItemsToIndexedDb;
+      window.yassirLoadKoolOrderItemsFromIndexedDb = loadKoolOrderItemsFromIndexedDb;
+
       // Fenêtre de données active : octobre, novembre et décembre. La data
       // journalière par onglet continue en décembre : sans cette extension,
       // les lignes de décembre seraient silencieusement ignorées à la fusion

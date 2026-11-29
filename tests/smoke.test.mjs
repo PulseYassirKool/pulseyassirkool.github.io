@@ -267,6 +267,79 @@ const clearSheetCache = () => {
 };
 
 
+// IndexedDB factice en mémoire (jsdom n'en a pas) : l'application stocke
+// l'archive Data et les détails Kool en IndexedDB — sans elle, ces écritures
+// sont silencieusement ignorées en test et la persistance n'est pas testable.
+// Un faux par fenêtre (aucune fuite entre deux boots) ; l'API couverte est
+// exactement celle utilisée par 09-indexeddb.js (open/version, transaction,
+// put/get/delete, onupgradeneeded/onsuccess/oncomplete asynchrones).
+function makeFakeIndexedDB() {
+  const dbs = new Map(); // nom -> { version, stores: Map<nom, Map<clé, valeur>> }
+  const fakeDb = (db) => ({
+    objectStoreNames: { contains: (n) => db.stores.has(n) },
+    createObjectStore(n) { if (!db.stores.has(n)) db.stores.set(n, new Map()); return { name: n }; },
+    transaction(storeNames, mode) {
+      const tx = {
+        oncomplete: null, onerror: null, error: null,
+        objectStore(n) {
+          if (!db.stores.has(n)) db.stores.set(n, new Map());
+          const store = db.stores.get(n);
+          const makeReq = (result) => {
+            const r = { result: undefined, error: null, onsuccess: null, onerror: null };
+            setTimeout(() => { r.result = result; if (r.onsuccess) r.onsuccess({ target: r }); }, 0);
+            return r;
+          };
+          return {
+            put: (value, key) => {
+              store.set(key, value);
+              const r = makeReq(key);
+              setTimeout(() => { if (tx.oncomplete) tx.oncomplete({ target: tx }); }, 0);
+              return r;
+            },
+            get: (key) => makeReq(store.has(key) ? store.get(key) : undefined),
+            delete: (key) => {
+              store.delete(key);
+              const r = makeReq(undefined);
+              setTimeout(() => { if (tx.oncomplete) tx.oncomplete({ target: tx }); }, 0);
+              return r;
+            }
+          };
+        }
+      };
+      return tx;
+    },
+    close() {}
+  });
+  return {
+    open(name, version) {
+      const req = { result: null, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
+      setTimeout(() => {
+        const v = version || 1;
+        let db = dbs.get(name);
+        if (!db) {
+          db = { version: v, stores: new Map() };
+          dbs.set(name, db);
+          const dbObj = fakeDb(db);
+          req.result = dbObj;
+          if (req.onupgradeneeded) req.onupgradeneeded({ target: { result: dbObj }, oldVersion: 0, newVersion: v });
+          if (req.onsuccess) req.onsuccess({ target: req });
+        } else if (v > db.version) {
+          const oldVersion = db.version;
+          db.version = v;
+          const dbObj = fakeDb(db);
+          req.result = dbObj;
+          if (req.onupgradeneeded) req.onupgradeneeded({ target: { result: dbObj }, oldVersion, newVersion: v });
+          if (req.onsuccess) req.onsuccess({ target: req });
+        } else {
+          req.result = fakeDb(db);
+          if (req.onsuccess) req.onsuccess({ target: req });
+        }
+      }, 0);
+      return req;
+    }
+  };
+}
+
 function boot() {
   clearSheetCache();
   googleFailTabs.clear();
@@ -277,6 +350,7 @@ function boot() {
   installGoogleMock();
   const dom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
+  w.indexedDB = makeFakeIndexedDB();
   w.__PULSE_API__ = 'https://api.test';
   w.__sheetApiCalls = [];
   w.fetch = async (url, opts = {}) => {
@@ -455,6 +529,7 @@ function bootKool(overrides) {
   installGoogleMock();
   const dom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
+  w.indexedDB = makeFakeIndexedDB();
   w.__PULSE_API__ = 'https://api.test';
   w.__sheetApiCalls = [];
   w.fetch = async (url, opts = {}) => {
@@ -816,10 +891,15 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   assert.ok(bodyTxt.includes('Resto Gamma'), 'Resto Gamma (règle à 0 %) doit apparaître à 100 % restaurant');
   assert.ok(bodyTxt.includes('Resto Delta'), 'Resto Delta (plafonnement) absent du tableau Participation');
   assert.ok(w.document.getElementById('partTableFoot').textContent.includes('4.50'), 'total Participation restaurant absent du pied de tableau');
-  // KPI budget « Participation Offres » (coût restaurant) : carte 4.50 + article 1.50 = 6.00.
-  // Inchangé : le repli Kool supprimé mettait la remise sans règle à 100 % plateforme (coût
-  // restaurant 0), et la fonction ne comptait déjà que les commandes avec règle.
-  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 6, 'KPI Participation Offres (coût restaurant)');
+  // KPI budget « Participation Offres » (coût restaurant) : 5.50, pas 6.00.
+  // Correctif 2026-11-29 (double comptage budget) : la remise de 1002 (D = 5)
+  // inclut la remise article du Burger (3) — l'ancien total additionnait la
+  // vue carte (resto 0.50 calculé sur D = 5 entier) + la vue article (resto
+  // 1.50), comptant le Burger deux fois (resto + plateforme implicites =
+  // 8.00 pour D = 5). La branche carte du budget ne s'applique plus qu'au
+  // résiduel (5 − 3 = 2 → resto 0) : 1002 = 1.50 (article) + 1006 (Gamma,
+  // règle 0 %, D 4) = 5.50, jamais plus que la remise totale (11.00).
+  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 5.5, 'KPI Participation Offres (coût restaurant)');
 
   // Vue « Par article » : 1002 a un article remisé (Burger 15 → 12, discount 3.00,
   // plateforme 10 % × 15 = 1.50, resto 3.00 − 1.50 = 1.50) ; 1003 (Resto Beta, sans règle) a des
@@ -1178,6 +1258,114 @@ test('Kool : Bogof bout en bout — article détail plus long que la règle (Feu
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres Bogof (carte — doit être 0)');
   assert.equal(w.document.getElementById('partKpiRemise').textContent, '0.00 TND', 'Remise Bogof (carte — doit être 0)');
 
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Phase 2 (2026-11-29) : budget Kool — une remise Bogof ne doit pas être comptée deux fois ----
+// Cas réel (règles 29/11) : The Hood a une règle « Toute la carte » Discount
+// 10 % (16/11–03/12, Kool) ET des règles Bogof (participation 6). Une commande
+// Bogof seule (remise D = 24, participation Bogof 6 → resto 18) se voyait
+// facturer au budget : branche carte (24 − 10 % × 48 = 19,2) + branche article
+// (18) = 37,2 — plus que la remise réellement accordée (24). Le coût
+// restaurant au budget ne peut pas dépasser la remise D : la branche carte ne
+// doit s'appliquer qu'au résiduel de D non déjà attribué aux lignes articles.
+// Modèle réduit ici avec Chihia Chicken (même motif : règle carte 10 % +
+// Bogof participation 6) + une 2e commande « carte seule » (D = 10, brut 50
+// → resto 5) pour vérifier que la branche carte survit quand il n'y a pas
+// d'article. Attendu : 18 + 5 = 23 (avant correctif : 42,2).
+const koolCsvDataBudgetDouble = toCsv([
+  ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+  ['', '', '', '28/11/2026', 'JGAJ-6099', '', 'Chihia Chicken', '', '', '24.00', '3', '24'],
+  ['', '', '', '28/11/2026', 'CMD-2', '', 'Chihia Chicken', '', '', '40.00', '3', '10']
+]);
+const koolCsvItemsBudgetDouble = toCsv([
+  ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price', 'Discount Price', 'Original Price', 'Type'],
+  ['JGAJ-6099', '28/11/2026', 'Chihia Chicken', 'Buy 1 get 1 free', 'Box Crunchy = Extra', 1, 24, 24, 48, 'Food'],
+  ['JGAJ-6099', '28/11/2026', 'Chihia Chicken', 'Frites', 'Fries Crinkle', 1, 4.7, '', 4.7, 'Food']
+]);
+const koolCsvOffreBudgetDouble = toCsv([
+  ['Restaurant', 'Participation', 'Tag', 'Période'],
+  ['Chihia Chicken', '0,1', 'Toute la carte', '01/11/2026 - 30/11/2026']
+]);
+const koolCsvBogofBudgetDouble = toCsv([
+  ['Area', 'Restaurant', 'Responsable AM', 'C%', 'C% Globale', 'Article', 'Prix article', '2ème Article (prix)', 'Participation 2ème article', 'Spécificité', "Détails de l'offre", 'Start Date', 'End Date', 'Période'],
+  ['Tunis', 'Chihia Chicken', 'Ilyes Kammoun', '20', '', 'Box Crunchy', '24', '24', '6', '', 'Buy 1 Get 1 Free', '', '', '']
+]);
+const koolCsvPortBudgetDouble = toCsv([
+  ['Restaurant', 'Ville', 'AM'],
+  ['Chihia Chicken', 'Tunis', 'Ilyes Kammoun']
+]);
+
+test('Budget Kool : une remise Bogof + règle Toute la carte ne se compte pas deux fois', async () => {
+  const w = bootKool({ data: koolCsvDataBudgetDouble, items: koolCsvItemsBudgetDouble, offre: koolCsvOffreBudgetDouble, bogof: koolCsvBogofBudgetDouble, port: koolCsvPortBudgetDouble });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  // Commande 1 (Bogof seule) : resto 18 (24 − 6) ; commande 2 (carte seule) :
+  // resto 5 (10 − 10 % × 50). Total 23 — jamais plus que la remise totale (34).
+  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 23, 'coût restaurant budget Kool (Bogof + carte)');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Phase 2 (2026-11-29) : vue Bogof par AM ----
+// Mêmes données réelles que le test bout en bout + The Hood L'Aouina (Omar) :
+// commande HOOD-1 du 20/11, pizza pepperoni offerte (remise 25,8,
+// participation Bogof 6 → resto 19,8) + une boisson payée. Connecté en AM
+// Omar Beldi (synchro manuelle bloquée pour un AM : c'est la bascule de
+// marque qui déclenche la synchro Kool automatique), la vue Bogof ne doit
+// montrer que The Hood — ni Chihia Chicken ni Marsois (portefeuille Ilyes).
+const koolCsvDataBogofAm = toCsv([
+  ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+  ['', '', '', '28/11/2026', 'JGAJ-6099', '', 'Chihia Chicken', '', '', '24.00', '3', '24'],
+  ['', '', '', '28/11/2026', 'zNAj-3684', '', 'Marsois', '', '', '11.00', '3', '11'],
+  ['', '', '', '20/11/2026', 'HOOD-1', '', "The Hood L'Aouina", '', '', '5.00', '3', '25.8']
+]);
+const koolCsvItemsBogofAm = toCsv([
+  ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price', 'Discount Price', 'Original Price', 'Type'],
+  ['JGAJ-6099', '28/11/2026', 'Chihia Chicken', 'Buy 1 get 1 free', 'Box Crunchy = Extra', 1, 24, 24, 48, 'Food'],
+  ['JGAJ-6099', '28/11/2026', 'Chihia Chicken', 'Frites', 'Fries Crinkle', 1, 4.7, '', 4.7, 'Food'],
+  ['zNAj-3684', '28/11/2026', 'Marsois', 'Buy 1 Get 1 Free', 'Makloub Escalope', 1, 11, 11, 22, 'Food'],
+  ['zNAj-3684', '28/11/2026', 'Marsois', 'Buy 1 Get 1 Free', 'Ketchup (Makloub)', 1, 0, '', 0, 'Extra'],
+  ['HOOD-1', '20/11/2026', "The Hood L'Aouina", 'Buy 1 Get 1 Free', 'Pizza ronde (40 cm) pepperoni', 1, 0, 0, 25.8, 'Food'],
+  ['HOOD-1', '20/11/2026', "The Hood L'Aouina", 'Boisson', 'Eau minérale', 1, 5, '', 5, 'Food']
+]);
+const koolCsvBogofAm = toCsv([
+  ['Area', 'Restaurant', 'Responsable AM', 'C%', 'C% Globale', 'Article', 'Prix article', '2ème Article (prix)', 'Participation 2ème article', 'Spécificité', "Détails de l'offre", 'Start Date', 'End Date', 'Période'],
+  ['Tunis', 'Chihia Chicken', 'Ilyes Kammoun', '20', '', 'Box Crunchy', '24', '24', '6', '', 'Buy 1 Get 1 Free', '', '', ''],
+  ['Sfax', 'Marsois', 'Ilyes Kammoun', '20', '', 'Makloub Escalope', '11', '11', '5', '', 'Buy 1 Get 1 Free', '', '', ''],
+  ['Aouina', "The hood l'aouina", 'Omar', '21,42', '18,00%', 'Pizza ronde (40 cm) pepperoni  acheté = Pizza ronde (40 cm) pepperoni Offerte', '25,8', '12', '6', 'BOGOF', 'Pizza ronde (40 cm) PEPPY = Pizza ronde (40 cm)PEPPY   6 DT', '01/11/2026', '15/11/2026', '']
+]);
+const koolCsvPortBogofAm = toCsv([
+  ['Restaurant', 'Ville', 'AM'],
+  ['Chihia Chicken', 'Tunis', 'Ilyes Kammoun'],
+  ['Marsois', 'Sfax', 'Ilyes Kammoun'],
+  ["The Hood L'Aouina", 'Lac', 'Omar Beldi']
+]);
+
+test('Bogof par AM : Omar (The Hood) ne voit que son restaurant en vue Bogof', async () => {
+  const w = bootKool({ data: koolCsvDataBogofAm, items: koolCsvItemsBogofAm, offre: koolCsvOffreBogofLong, bogof: koolCsvBogofAm, port: koolCsvPortBogofAm });
+  await login(w, 'omar.beldi', 'Omar-Test-12345');
+  // Synchro Kool automatique déclenchée par la bascule de marque (la synchro
+  // manuelle est bloquée pour un AM).
+  w.yassirSwitchBrand('kool');
+  await waitFor(() => w.koolOrderItemsRawCount > 0);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  w.yassirSwitchTab('participation');
+  await wait(600);
+  w.yassirSetParticipationView('bogof');
+  await wait(600);
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres Bogof (Omar)');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '25.80 TND', 'Remise Bogof (Omar)');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '19.80 TND', 'Participation restaurant Bogof (Omar)');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '6.00 TND', 'Participation plateforme Bogof (Omar)');
+  const bodyTxt = w.document.getElementById('partTableBody').textContent;
+  assert.ok(bodyTxt.includes('The Hood'), 'The Hood absent en vue Bogof (Omar)');
+  assert.equal(bodyTxt.includes('Chihia Chicken'), false, 'Chihia Chicken visible pour Omar (hors portefeuille)');
+  assert.equal(bodyTxt.includes('Marsois'), false, 'Marsois visible pour Omar (hors portefeuille)');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
@@ -2575,6 +2763,48 @@ test('Kool : synchro multi-onglets (Data + détails articles), pas de duplicatio
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+// ---- Correctif 2026-11-29 : détails Kool persistés en IndexedDB ----
+// Le JSON des détails (~130 000 lignes) dépasse la limite localStorage :
+// safeSet avalait l'erreur de quota en silence et les détails ne vivaient
+// qu'en mémoire vive → après rechargement, retour aux anciens détails
+// octobre (The Hood seul en Bogof). La synchro écrit désormais aussi en
+// IndexedDB ; au chargement, la copie IndexedDB (plus complète) reprend le
+// dessus, et localStorage reste un repli (migré vers IndexedDB).
+test('Kool : détails articles survivent au rechargement via IndexedDB (localStorage trop petit)', async () => {
+  const w = bootKool();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  await waitFor(() => w.koolOrderItemsRawCount > 0);
+  // La synchro a écrit les détails en IndexedDB (5 lignes du deck).
+  // L'écriture est best-effort (asynchrone) : on attend qu'elle soit visible.
+  let saved = null;
+  const t0 = Date.now();
+  while (!saved && Date.now() - t0 < 10000) {
+    saved = await w.yassirLoadKoolOrderItemsFromIndexedDb();
+    if (!saved) await wait(200);
+  }
+  assert.ok(saved && Array.isArray(saved.rows) && saved.rows.length > 1, 'détails absents d\'IndexedDB après sync');
+  assert.equal(saved.rows.length - 1, 5, 'lignes détails en IndexedDB : ' + (saved.rows.length - 1));
+  // Scénario du bug (écriture localStorage en échec, quota) : on vide
+  // localStorage + sessionStorage + mémoire, comme après un rechargement.
+  // Un vrai rechargement repart d'un contexte JS neuf : le drapeau
+  // « synchro fraîche dans cette session » ne survit pas — on le réinitialise
+  // pour simuler le rechargement (sinon la restauration refuse à raison de
+  // prendre le dessus sur les données fraîches de la session).
+  w.localStorage.removeItem('kool_vf_order_items_v1');
+  w.sessionStorage.removeItem('kool_vf_order_items_v1');
+  w.koolOrderItemsByOrderId = new Map();
+  w.koolOrderItemsByResto = new Map();
+  w.koolOrderItemsRawCount = 0;
+  w.koolOrderItemsFreshFromSync = false;
+  const status = await w.yassirRestoreKoolOrderItemsFromIndexedDb();
+  assert.equal(status, 'idb', 'restauration IndexedDB attendue, statut : ' + status);
+  assert.equal(w.koolOrderItemsRawCount, 5, 'détails non restaurés depuis IndexedDB : ' + w.koolOrderItemsRawCount);
+  assert.ok(w.koolOrderItemsByOrderId.has('1001'), 'commande 1001 absente après restauration IndexedDB');
+  assert.ok(w.koolOrderItemsByOrderId.has('1003'), 'commande 1003 absente après restauration IndexedDB');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 test('Yassir : synchro multi-onglets par mois (fusion des onglets journaliers)', async () => {
   // Mois simulés (la config de test n'en a pas par défaut) : on remplace la
   // config du worker pour ce test puis on la restaure.
@@ -3578,6 +3808,55 @@ test('Bogof Chihia Chicken : « 1 box crunchy » et « poulet rôti acheté » s
   assert.equal(res.discountTotalTnd, 46.9, 'remise totale Bogof Chihia : ' + res.discountTotalTnd);
   assert.equal(res.costTnd, 40.9, 'part restaurant Bogof Chihia : ' + res.costTnd);
   assert.equal(res.unattributedTnd, 0, 'rien de non attribué sur yWg-7443');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Correctif 2026-11-29 : libellés Bogof RÉELS de Chihia Chicken ----
+// Le 29/11, l'utilisateur signale Chihia absent de la vue Bogof après le sync
+// du nouveau fichier Détails. Les libellés RÉELS de l'onglet « Bogof » sont
+// plus longs que ceux des tests précédents (« 1 box crunchy (10 pcs escalope
+// de poulet ) 24dt = 1 box crunchy offert », « poulet rôti acheté = pôulet
+// roti offerte ») : ce test verrouille que le matching les rattache bien aux
+// noms d'articles détails observés — l'absence de Chihia ne vient pas du
+// matching.
+test('Bogof Chihia Chicken : libellés RÉELS de la feuille Bogof (29/11) se rattachent', () => {
+  const w = boot();
+  w.koolOrderItemsByOrderId = new Map([
+    ['ywg-7443', [
+      { article: 'Box Crunchy = Box crunchy offert', category: 'Buy 1 get 1 free', restaurant: 'Chihia Chicken', quantity: 1, unitPrice: 24, originalPrice: 48, discountPrice: 24 },
+      { article: 'Poulet rôti = Poulet rôti', category: 'Buy 1 get 1 free', restaurant: 'Chihia Chicken', quantity: 1, unitPrice: 22.9, originalPrice: 45.8, discountPrice: 22.9 }
+    ]]
+  ]);
+  const bogofRules = [
+    { restaurant: 'Chihia Chicken', restaurantNorm: 'chihia chicken', article: '1  box crunchy (10 pcs escalope de poulet )  24dt = 1  box crunchy offert', articleNorm: '1 box crunchy (10 pcs escalope de poulet ) 24dt = 1 box crunchy offert', participation2eme: 3 },
+    { restaurant: 'Chihia Chicken', restaurantNorm: 'chihia chicken', article: 'poulet rôti acheté = pôulet roti offerte', articleNorm: 'poulet roti achete = poulet roti offerte', participation2eme: 3 }
+  ];
+  const res = w.yassirCalculerParticipationArticlesKool('yWg-7443', [], bogofRules);
+  assert.equal(res.matchedItemsCount, 2, 'les 2 Bogof Chihia doivent être rattachés : ' + JSON.stringify(res.breakdown));
+  assert.equal(res.discountTotalTnd, 46.9, 'remise totale Bogof Chihia : ' + res.discountTotalTnd);
+  assert.equal(res.costTnd, 40.9, 'part restaurant Bogof Chihia : ' + res.costTnd);
+  assert.equal(res.unattributedTnd, 0, 'rien de non attribué sur yWg-7443');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Correctif 2026-11-29 : parseBogofRows avec les VRAIS en-têtes ----
+// Les en-têtes réels de l'onglet « Bogof » diffèrent des fixtures
+// (« Participation 2ème article DT », « 2éme Article Food Cost »,
+// « C% Globale en TTC », « Responsable Account », « Prix article sur App
+// DT ») : la lecture ne doit pas en dépendre.
+test('Bogof : parseBogofRows lit les VRAIS en-têtes de l\'onglet Bogof (29/11)', () => {
+  const w = boot();
+  const rows = w.yassirParseBogofRows([
+    ['Area', 'Restaurant', 'Responsable Account', 'C% Globale en TTC', 'C% Globale en HT', 'Article', 'Prix article sur App DT', '2éme Article Food Cost', 'Participation 2ème article DT', "Spécificité de l'offre", "Détails de l'offre", 'Start Date', 'End Date', 'Période ( Jrs )'],
+    ['Sfax', 'Chihia Chicken', 'Ilyess', '23,8', '20,00%', 'poulet rôti acheté = pôulet roti offerte', '22,9', '12', '3', 'BOGOF', '1 poulet rôti acheté = 1 poulet rôti offert.', '12/11/2026', '30/11/2026', ''],
+    ['Sfax', 'Chihia Chicken', 'Ilyess', '23,8', '20,00%', '1  box crunchy (10 pcs escalope de poulet )  24dt = 1  box crunchy offert', '24', '12', '3', 'BOGOF', '1  box crunchy (10 pcs escalope de poulet )  24dt = 1  box crunchy offert', '16/11/2026', '30/11/2026', ''],
+    ['El Menzah', 'The hood menzah', 'Omar', '21,42', '18,00%', 'Pizza ronde (40 cm) pepperoni  acheté = Pizza ronde (40 cm) pepperoni Offerte', '25,8', '12', '6', 'BOGOF', 'Pizza ronde (40 cm) PEPPY = Pizza ronde (40 cm)PEPPY   6 DT', '01/11/2026', '15/11/2026', '']
+  ]);
+  assert.equal(rows.length, 3, '3 règles Bogof lues : ' + JSON.stringify(rows));
+  assert.equal(rows[0].restaurant, 'Chihia Chicken');
+  assert.equal(rows[0].participation2eme, 3, 'participation poulet rôti : ' + rows[0].participation2eme);
+  assert.equal(rows[1].participation2eme, 3, 'participation box crunchy : ' + rows[1].participation2eme);
+  assert.equal(rows[2].participation2eme, 6, 'participation The Hood : ' + rows[2].participation2eme);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
