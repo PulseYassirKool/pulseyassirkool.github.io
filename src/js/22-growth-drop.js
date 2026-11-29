@@ -156,9 +156,16 @@
 
             var gmvRow = totalFood + cAdmin + cResto;
             var caRestoRow = totalFood + cDisc + (prov === 'admin' ? dAmt : 0);
+            // Market Yassir : commission fixe 5 % (décision utilisateur
+            // 2026-11-29) — même règle que le moteur principal
+            // (10-moteur-principal.js). Sans cette branche, une commande
+            // Market sans taux personnalisé tombait dans le repli
+            // « caRestoRow − amtRest » qui vaut ~0 (le net = brut pour le
+            // Market) : le CA hebdomadaire n'affichait que le Food
+            // (S46 Eya : 95,08 au lieu de ~951,46).
             var caRow = Object.prototype.hasOwnProperty.call(state.customCommissions, rKey)
               ? ((state.customCommissions[rKey] * caRestoRow) / 100)
-              : (caRestoRow - amtRest);
+              : (isMarket ? (5 * caRestoRow) / 100 : (caRestoRow - amtRest));
 
             entry.gmv += gmvRow;
             entry.ca += caRow;
