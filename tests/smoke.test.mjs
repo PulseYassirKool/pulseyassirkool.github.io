@@ -1891,6 +1891,67 @@ test('Yassir : règle comptable — offre sans règle à 100 % restaurant (carte
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+test('Yassir : règle Admin — les offres Admin ne comptent pas dans Participation ni budget (affichées seulement en Offres)', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+
+  const makeXlsxFile = (aoa, sheetName, fileName) => {
+    const wb = w.XLSX.utils.book_new();
+    w.XLSX.utils.book_append_sheet(wb, w.XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    const buf = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return new w.File([buf], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+
+  // Règles : A et H ont une règle « Toute la carte » 10 %. F n'a aucune règle.
+  const rulesFile = makeXlsxFile([
+    ['Restaurant', 'Participation', 'Tag', 'Période'],
+    ['Resto Yassir A', '10', 'Toute la carte', '01/11/2026 - 30/11/2026'],
+    ['Resto Yassir H', '10', 'Toute la carte', '01/11/2026 - 30/11/2026']
+  ], 'Offre Participation', 'offre-participation.xlsx');
+  w.yassirOnOffrePartFileChange({ target: { files: [rulesFile], value: 'x' } });
+  await wait(800);
+
+  // A : témoin restaurant (règle 10 % carte, provider Restaurant) → compté.
+  // F : admin sans règle (remise 10, provider Admin) → exclu.
+  // H : admin AVEC règle carte 10 % (remise 10, provider Admin) → exclu aussi.
+  const rowA = yassirRow('16/11/2026', 'YAF-6001', 'Resto Yassir A', 100, 10, 'Percentage', '');
+  rowA[TARGET_HEADERS_TEST.indexOf('Discount Type Provider')] = 'Restaurant';
+  const rowF = yassirRow('16/11/2026', 'YAF-6002', 'Resto Yassir F', 100, 10, 'Percentage', '');
+  rowF[TARGET_HEADERS_TEST.indexOf('Discount Type Provider')] = 'Admin';
+  const rowH = yassirRow('16/11/2026', 'YAF-6003', 'Resto Yassir H', 100, 10, 'Percentage', '');
+  rowH[TARGET_HEADERS_TEST.indexOf('Discount Type Provider')] = 'Admin';
+  const dataAoa = [TARGET_HEADERS_TEST.slice(), rowA, rowF, rowH];
+  const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp.xlsx');
+  w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
+  await waitFor(() => w.document.getElementById('filterWeekSelect').value.endsWith('|S47'));
+  w.yassirApplyDatePreset('ALL');
+  // GMV = mock YAF-1 (100) + YAF-2 (60) + A (100) + F (100) + H (100) = 460.
+  await waitFor(() => w.document.getElementById('kpiGmvLivrees').textContent === '460,00 TND');
+
+  // Vue « Toute la carte » : seul A compte (plateforme 10, resto 0).
+  // F et H (admin) sont exclus, avec ou sans règle.
+  w.yassirSwitchTab('participation');
+  await wait(600);
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres Yassir (carte) — admin exclu');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '10.00 TND', 'Remise totale Yassir (carte) — admin exclu');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant Yassir (carte) — admin exclu');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '10.00 TND', 'Participation plateforme Yassir (carte) — admin exclu');
+  const bodyTxt = w.document.getElementById('partTableBody').textContent;
+  assert.ok(bodyTxt.includes('Resto Yassir A'), 'Resto Yassir A absent (carte)');
+  assert.ok(!bodyTxt.includes('Resto Yassir F'), 'Resto Yassir F (admin sans règle) ne doit pas apparaître (carte)');
+  assert.ok(!bodyTxt.includes('Resto Yassir H'), 'Resto Yassir H (admin avec règle) ne doit pas apparaître (carte)');
+
+  // KPI budget : coût restaurant 0 (A 0, F 0, H 0) ; coût plateforme 10 (A 10, F 0, H 0).
+  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 0, 'KPI Participation Offres Yassir (coût restaurant) — admin exclu');
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 10, 'KPI budget Participation Offres Yassir (coût plateforme) — admin exclu');
+
+  // Vue « Par article » : rien (ni A ni F ni H ne sont des offres article).
+  w.yassirSetParticipationView('article');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres Yassir (article) — admin exclu');
+
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 test('Yassir : CA Market = 5 % du CA restaurant (sans taux personnalisé ni CA précalculé)', async () => {
   const w = boot();
   await login(w, 'proprio', 'Proprio-Test-123');

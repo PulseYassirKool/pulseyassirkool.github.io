@@ -947,6 +947,11 @@
           var hasOfferOnOrder = dAmt > 0 || /(percentage|pourcentage|pack|discount)/i.test(dTypeLower) || /super\s*promo/i.test(fCatLower);
           if (!hasOfferOnOrder) continue;
 
+          // RÈGLE ADMIN (2026-11-30) : les offres Admin ne comptent pas dans le
+          // calcul des offres (Participation / budget) — seulement affichées dans
+          // le tableau Offres.
+          if (provLower.includes('admin')) continue;
+
           // Trouver la règle applicable selon Start Date / End Date et TAG
           var matchedRule = null;
           if (candidateRules && candidateRules.length > 0) {
@@ -1066,6 +1071,11 @@
 
           var hasOfferOnOrder = dAmt > 0 || /(percentage|pourcentage|pack|discount)/i.test(dTypeLower) || /super\s*promo/i.test(fCatLower);
           if (!hasOfferOnOrder) continue;
+
+          // RÈGLE ADMIN (2026-11-30) : les offres Admin ne comptent pas dans le
+          // calcul des offres (Participation / budget) — seulement affichées dans
+          // le tableau Offres.
+          if (provLower.includes('admin')) continue;
 
           var matchedRule = null;
           if (candidateRules && candidateRules.length > 0) {

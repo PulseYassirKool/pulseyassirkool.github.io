@@ -227,6 +227,7 @@
         var idxItemTot = TARGET_HEADERS.indexOf('item total');
         var idxTotalFood = TARGET_HEADERS.indexOf('Total Food');
         var idxDiscType = TARGET_HEADERS.indexOf('Discount Type');
+        var idxProvider = TARGET_HEADERS.indexOf('Discount Type Provider');
         var idxFoodCat = TARGET_HEADERS.indexOf('Food Category');
         var idxArea = TARGET_HEADERS.indexOf('Area');
 
@@ -343,6 +344,11 @@
           } else {
             // Vue « Bogof » : Kool uniquement — Yassir n'a pas de Bogof.
             if (view === 'bogof') continue;
+            // RÈGLE ADMIN (2026-11-30) : les offres Admin ne comptent pas dans
+            // le calcul des offres (Participation AMs et Global, budget) — elles
+            // sont seulement affichées dans le tableau Offres (colonne « Promo Admin »).
+            var provLower = String(c[idxProvider] || '').trim().toLowerCase();
+            if (provLower.includes('admin')) continue;
             var dTypeLower = String(c[idxDiscType] || '').toLowerCase();
             var fCatLower = String(c[idxFoodCat] || '').toLowerCase();
             var hasOffer = dAmt > 0 || /(percentage|pourcentage|pack|discount)/i.test(dTypeLower) || /super\s*promo/i.test(fCatLower);
