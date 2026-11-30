@@ -873,18 +873,22 @@
             if (evK) {
               var dAmtK = purgerNombre(ck[idxDiscAmtK]);
               if (evK.isPromoRestaurant) {
-                // La remise de la commande (D) inclut les remises des lignes
-                // articles (Bogof, Pack…) déjà comptées par la branche
-                // article ci-dessous : la branche « Toute la carte » ne
-                // s'applique qu'au RÉSIDUEL de D non attribué aux lignes
-                // articles — sinon la même remise est comptée deux fois dans
-                // le budget (correctif 2026-11-29 : The Hood, règle carte
-                // 10 % + Bogof, donnait 42,2 pour une remise réelle de 34).
+                // Remise d'offre D = règle C% × brut (colonne L = coupons Kool,
+                // exclue — décision définitive 2026-11-30). La remise d'offre
+                // inclut les remises des lignes articles (Bogof, Pack…) déjà
+                // comptées par la branche article ci-dessous : la branche
+                // « Toute la carte » ne s'applique qu'au RÉSIDUEL de D non
+                // attribué aux lignes articles — sinon la même remise est
+                // comptée deux fois dans le budget (correctif 2026-11-29 :
+                // The Hood, règle carte 10 % + Bogof, donnait 42,2 pour une
+                // remise réelle de 34).
                 // Coût restaurant « Toute la carte » : remise résiduelle −
                 // part plateforme (partPct points du brut, plafonnée).
-                var dCarteK = Math.max(0, dAmtK - (evK.articleDiscountTnd || 0));
                 var brutValK = purgerNombre(ck[idxItemK]);
                 if (!(brutValK > 0)) brutValK = (purgerNombre(ck[idxGmvK]) || 0) + dAmtK;
+                var cPctK = (evK.rule && typeof evK.rule.cPct === 'number') ? evK.rule.cPct : 0;
+                var dOffreK = (cPctK / 100) * brutValK;
+                var dCarteK = Math.max(0, dOffreK - (evK.articleDiscountTnd || 0));
                 var partPlatK = Math.min((evK.partPct / 100) * brutValK, dCarteK);
                 totalPartKool += Math.max(0, dCarteK - partPlatK);
               }
@@ -1013,9 +1017,16 @@
             if (evK) {
               var dAmtK = purgerNombre(ck[idxDiscAmtK]);
               if (evK.isPromoRestaurant) {
-                var dCarteK = Math.max(0, dAmtK - (evK.articleDiscountTnd || 0));
+                // Remise d'offre D = règle C% × brut (colonne L = coupons Kool,
+                // exclue — décision définitive 2026-11-30). Même logique de
+                // RÉSIDUEL que le coût restaurant : la branche carte ne
+                // s'applique qu'à D non attribué aux lignes articles (sinon
+                // double comptage, correctif 2026-11-29).
                 var brutValK = purgerNombre(ck[idxItemK]);
                 if (!(brutValK > 0)) brutValK = (purgerNombre(ck[idxGmvK]) || 0) + dAmtK;
+                var cPctK = (evK.rule && typeof evK.rule.cPct === 'number') ? evK.rule.cPct : 0;
+                var dOffreK = (cPctK / 100) * brutValK;
+                var dCarteK = Math.max(0, dOffreK - (evK.articleDiscountTnd || 0));
                 var partPlatK = Math.min((evK.partPct / 100) * brutValK, dCarteK);
                 totalPlatKool += partPlatK;
               }

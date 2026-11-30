@@ -510,11 +510,13 @@ const koolCsvItemsPart = toCsv([
   ['1003', '17/11/2026', 'Resto Beta', 'Tacos', 'Tacos Poulet', 3, 9, 8, 9, 'Food']
 ]);
 const koolCsvOffrePart = toCsv([
-  ['Restaurant', 'Participation', 'Tag', 'Période'],
-  ['Resto Alpha', '10', 'Toute la carte', '01/11/2026 - 30/11/2026'],
-  ['Resto Alpha', '10', 'Super Promo', '01/11/2026 - 30/11/2026'],
-  ['Resto Gamma', '', 'Toute la carte', '01/11/2026 - 30/11/2026'],
-  ['Resto Delta', '30', 'Toute la carte', '01/11/2026 - 30/11/2026']
+  // Colonne C% (taux de l'offre) : la remise d'offre D = C% × brut ; la colonne
+  // Remise (L) de Data Kool = coupons, exclue (décision définitive 2026-11-30).
+  ['Restaurant', 'C%', 'Participation', 'Tag', 'Période'],
+  ['Resto Alpha', '20', '10', 'Toute la carte', '01/11/2026 - 30/11/2026'],
+  ['Resto Alpha', '20', '10', 'Super Promo', '01/11/2026 - 30/11/2026'],
+  ['Resto Gamma', '20', '', 'Toute la carte', '01/11/2026 - 30/11/2026'],
+  ['Resto Delta', '10', '30', 'Toute la carte', '01/11/2026 - 30/11/2026']
 ]);
 
 function bootKool(overrides) {
@@ -870,42 +872,43 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   await wait(600);
 
   // Demande 1 — section Participation, vue « Toute la carte » (par défaut).
-  // Formule corrigée : plateforme = partPct % du BRUT (item total), restaurant = remise − plateforme (plafonné à la remise).
-  // 1001 (Alpha, brut 25.50, D 0) : COMPTÉE — règle « Toute la carte », la
-  // colonne Remise (L) = coupons Kool, pas l'offre : L = 0 ne retire pas
-  // l'offre (correction 2026-11-30, retrait du filtre dAmt > 0).
-  // 1002 (Alpha, brut 45, D 5) : plateforme 4.50, resto 0.50.
+  // Règle définitive 2026-11-30 (coupons Kool) : la colonne Remise (L) de Data
+  // Kool = des COUPONS, exclue de l'Offre et de la Participation. La remise
+  // d'offre D = règle C% × brut (item total J+L) ; plateforme = partPct % du
+  // BRUT, restaurant = D − plateforme (plafonné à D).
+  // 1001 (Alpha, C% 20, brut 25.50, D 5.10) : plateforme 2.55, resto 2.55.
+  // 1002 (Alpha, C% 20, brut 45, D 9.00) : plateforme 4.50, resto 4.50.
   // 1003 (Beta, sans règle, D 3) : IGNORÉE — remise Kool sans règle non comptable (règle Kool 2026-11-26 ; Yassir garde le repli 100 % plateforme).
-  // 1005 (Alpha, brut 10, D 0) : COMPTÉE — même raison que 1001 (L = 0, offre présente).
-  // 1006 (Gamma, règle à participation VIDE → 0 %, D 4) : plateforme 0, resto 4.00.
-  // 1007 (Delta, règle 30 %, brut 52, D 2) : plateforme plafonnée à 2.00, resto 0.
-  // Totaux : 5 offres / 11.00 / resto 4.50 / plateforme 6.50.
+  // 1005 (Alpha, C% 20, brut 10, D 2.00) : plateforme 1.00, resto 1.00.
+  // 1006 (Gamma, C% 20, partPct 0 %, brut 24, D 4.80) : plateforme 0, resto 4.80.
+  // 1007 (Delta, C% 10, partPct 30 %, brut 52, D 5.20) : plateforme plafonnée à 5.20, resto 0.
+  // Totaux : 5 offres / 26.10 / resto 12.85 / plateforme 13.25.
   w.yassirSwitchTab('participation');
   await wait(600);
   assert.equal(w.document.getElementById('activeSectionTitle').textContent, 'Participation des Offres');
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '5', 'Total Offres (carte)');
-  assert.equal(w.document.getElementById('partKpiRemise').textContent, '11.00 TND', 'Remise totale (carte)');
-  assert.equal(w.document.getElementById('partKpiResto').textContent, '4.50 TND', 'Participation restaurant (carte)');
-  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '6.50 TND', 'Participation plateforme (carte)');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '26.10 TND', 'Remise totale (carte)');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '12.85 TND', 'Participation restaurant (carte)');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '13.25 TND', 'Participation plateforme (carte)');
   const bodyTxt = w.document.getElementById('partTableBody').textContent;
   assert.ok(bodyTxt.includes('Resto Alpha'), 'Resto Alpha absent du tableau Participation');
   assert.ok(!bodyTxt.includes('Resto Beta'), 'Resto Beta (remise sans règle) ne doit plus apparaître dans le tableau Participation');
   assert.ok(bodyTxt.includes('Resto Gamma'), 'Resto Gamma (règle à 0 %) doit apparaître à 100 % restaurant');
   assert.ok(bodyTxt.includes('Resto Delta'), 'Resto Delta (plafonnement) absent du tableau Participation');
-  assert.ok(w.document.getElementById('partTableFoot').textContent.includes('4.50'), 'total Participation restaurant absent du pied de tableau');
-  // KPI budget « Participation Offres » (coût restaurant) : 5.50, pas 6.00.
-  // Correctif 2026-11-29 (double comptage budget) : la remise de 1002 (D = 5)
-  // inclut la remise article du Burger (3) — l'ancien total additionnait la
-  // vue carte (resto 0.50 calculé sur D = 5 entier) + la vue article (resto
-  // 1.50), comptant le Burger deux fois (resto + plateforme implicites =
-  // 8.00 pour D = 5). La branche carte du budget ne s'applique plus qu'au
-  // résiduel (5 − 3 = 2 → resto 0) : 1002 = 1.50 (article) + 1006 (Gamma,
-  // règle 0 %, D 4) = 5.50, jamais plus que la remise totale (11.00).
-  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 5.5, 'KPI Participation Offres (coût restaurant)');
+  assert.ok(w.document.getElementById('partTableFoot').textContent.includes('12.85'), 'total Participation restaurant absent du pied de tableau');
+  // KPI budget « Participation Offres » (coût restaurant) : 11.35.
+  // Règle définitive 2026-11-30 : D = C% × brut (L = coupons, exclue).
+  // Correctif 2026-11-29 (double comptage budget) : la remise d'offre de 1002
+  // (D = 9.00) inclut la remise article du Burger (3) — la branche carte du
+  // budget ne s'applique qu'au résiduel (9.00 − 3 = 6.00 → resto 1.50) :
+  // 1001 = 2.55 + 1002 = 1.50 (carte) + 1.50 (article) + 1005 = 1.00 +
+  // 1006 (Gamma, 0 %, D 4.80) = 4.80 + 1007 = 0 → 11.35.
+  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 11.35, 'KPI Participation Offres (coût restaurant)');
   // Règle budget 2026-11-29 : le budget déduit la part PLATEFORME.
-  // 1002 : carte résiduel plateforme 2.00 + article plateforme 1.50 = 3.50 ;
-  // 1006 (0 %) : 0 ; 1007 (30 %, D 2) : plateforme 2.00. Total 5.50.
-  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 5.5, 'KPI budget Participation Offres (coût plateforme)');
+  // 1001 : 2.55 ; 1002 : carte résiduel plateforme 4.50 + article plateforme
+  // 1.50 = 6.00 ; 1005 : 1.00 ; 1006 (0 %) : 0 ; 1007 (30 %, D 5.20) :
+  // plateforme 5.20. Total 14.75.
+  assert.equal(w.yassirCalculerCoutPlateformeOffresLivrees(w.yassirGetDeliveredRecords()), 14.75, 'KPI budget Participation Offres (coût plateforme)');
 
   // Vue « Par article » : 1002 a un article remisé (Burger 15 → 12, discount 3.00,
   // plateforme 10 % × 15 = 1.50, resto 3.00 − 1.50 = 1.50) ; 1003 (Resto Beta, sans règle) a des
@@ -930,17 +933,17 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   assert.equal(w.document.getElementById('partUnattributedBanner').classList.contains('hidden'), true, 'bandeau « non attribué » visible en vue carte');
 
   // Filtre de date : 16/11 uniquement → seule 1001, comptée (règle Alpha,
-  // L = 0) : la colonne Remise = coupons Kool, pas l'offre (correction
-  // 2026-11-30, retrait du filtre dAmt > 0).
+  // C% 20, brut 25.50, D 5.10) : la colonne Remise (L) = coupons Kool, pas
+  // l'offre (règle définitive 2026-11-30 : D = C% × brut, jamais L).
   w.yassirSetParticipationView('carte');
   w.document.getElementById('filterDateStart').value = '2026-11-16';
   w.document.getElementById('filterDateEnd').value = '2026-11-16';
   w.yassirOnDateRangeChange();
   await wait(600);
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres 16/11 (carte) — 1001 comptée malgré remise 0');
-  assert.equal(w.document.getElementById('partKpiRemise').textContent, '0.00 TND', 'Remise 16/11 (carte)');
-  assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant 16/11 (carte)');
-  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '0.00 TND', 'Participation plateforme 16/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '5.10 TND', 'Remise 16/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '2.55 TND', 'Participation restaurant 16/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '2.55 TND', 'Participation plateforme 16/11 (carte)');
   // Même jour en vue article : détails couverts mais aucune offre article → message neutre, pas de couverture.
   w.yassirSetParticipationView('article');
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres 16/11 (article)');
@@ -949,16 +952,17 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   assert.ok(!note16.includes('17/11/2026'), 'pas de message de couverture le 16/11');
 
   // 18/11 : commande 1005 livrée sans détail article → message de couverture (fin au 17/11).
-  // La vue « Toute la carte » compte 1005 (règle Alpha, L = 0) : la colonne
-  // Remise = coupons Kool, pas l'offre (correction 2026-11-30).
+  // La vue « Toute la carte » compte 1005 (règle Alpha, C% 20, brut 10,
+  // D 2.00) : la colonne Remise (L) = coupons Kool, pas l'offre (règle
+  // définitive 2026-11-30 : D = C% × brut, jamais L).
   w.document.getElementById('filterDateStart').value = '2026-11-18';
   w.document.getElementById('filterDateEnd').value = '2026-11-18';
   w.yassirOnDateRangeChange();
   await wait(600);
   w.yassirSetParticipationView('carte');
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres 18/11 (carte) — 1005 comptée malgré remise 0');
-  assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant 18/11 (carte)');
-  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '0.00 TND', 'Participation plateforme 18/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '1.00 TND', 'Participation restaurant 18/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '1.00 TND', 'Participation plateforme 18/11 (carte)');
   w.yassirSetParticipationView('article');
   const note18 = w.document.getElementById('partNoteBanner').textContent;
   assert.ok(note18.includes('17/11/2026'), 'message de couverture attendu (fin au 17/11/2026) : ' + note18);
@@ -1277,14 +1281,13 @@ test('Kool : Bogof bout en bout — article détail plus long que la règle (Feu
 // ---- Phase 2 (2026-11-29) : budget Kool — une remise Bogof ne doit pas être comptée deux fois ----
 // Cas réel (règles 29/11) : The Hood a une règle « Toute la carte » Discount
 // 10 % (16/11–03/12, Kool) ET des règles Bogof (participation 6). Une commande
-// Bogof seule (remise D = 24, participation Bogof 6 → resto 18) se voyait
-// facturer au budget : branche carte (24 − 10 % × 48 = 19,2) + branche article
-// (18) = 37,2 — plus que la remise réellement accordée (24). Le coût
-// restaurant au budget ne peut pas dépasser la remise D : la branche carte ne
-// doit s'appliquer qu'au résiduel de D non déjà attribué aux lignes articles.
-// Modèle réduit ici avec Chihia Chicken (même motif : règle carte 10 % +
-// Bogof participation 6) + une 2e commande « carte seule » (D = 10, brut 50
-// → resto 5) pour vérifier que la branche carte survit quand il n'y a pas
+// Bogof seule (remise 24, participation Bogof 6 → resto 18) se voyait
+// facturer au budget : branche carte + branche article = 37,2 — plus que la
+// remise réellement accordée (24). La branche carte ne doit s'appliquer qu'au
+// résiduel de D non déjà attribué aux lignes articles.
+// Modèle réduit ici avec Chihia Chicken (même motif : règle carte C% 20 +
+// Bogof participation 6) + une 2e commande « carte seule » (D = 20 % × brut 50
+// = 10 → resto 5) pour vérifier que la branche carte survit quand il n'y a pas
 // d'article. Attendu : 18 + 5 = 23 (avant correctif : 42,2).
 const koolCsvDataBudgetDouble = toCsv([
   ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
@@ -1297,8 +1300,10 @@ const koolCsvItemsBudgetDouble = toCsv([
   ['JGAJ-6099', '28/11/2026', 'Chihia Chicken', 'Frites', 'Fries Crinkle', 1, 4.7, '', 4.7, 'Food']
 ]);
 const koolCsvOffreBudgetDouble = toCsv([
-  ['Restaurant', 'Participation', 'Tag', 'Période'],
-  ['Chihia Chicken', '0,1', 'Toute la carte', '01/11/2026 - 30/11/2026']
+  // C% = 20 : D carte commande 2 = 20 % × brut 50 = 10 (comme l'ancien L = 10),
+  // donc les attendus 23 / 11 sont inchangés — la colonne L (coupons) est exclue.
+  ['Restaurant', 'C%', 'Participation', 'Tag', 'Période'],
+  ['Chihia Chicken', '20', '0,1', 'Toute la carte', '01/11/2026 - 30/11/2026']
 ]);
 const koolCsvBogofBudgetDouble = toCsv([
   ['Area', 'Restaurant', 'Responsable AM', 'C%', 'C% Globale', 'Article', 'Prix article', '2ème Article (prix)', 'Participation 2ème article', 'Spécificité', "Détails de l'offre", 'Start Date', 'End Date', 'Période'],
@@ -1389,9 +1394,10 @@ test('Bogof par AM : Omar (The Hood) ne voit que son restaurant en vue Bogof', a
 // La feuille « Offre Participation » écrit la participation « 0,1 » (= 10 %) ;
 // la synchro Kool lit la feuille en CSV (chaînes) et parsePercentNumber ne
 // multipliait par 100 que les NOMBRES entre 0 et 1, pas les chaînes.
-// W47 réel ramené à une commande : brut 37 076,50, remise 31 017,42, règle
-// partPct « 0,1 » (CSV) = 10 points. Avant le correctif : plateforme 37,08
-// (0,1 % du brut), restaurant 30 980,34. Après : 3 707,65 / 27 309,77.
+// W47 réel ramené à une commande : brut 37 076,50, règle partPct « 0,1 »
+// (CSV) = 10 points. Avant le correctif : plateforme 37,08 (0,1 % du brut).
+// Après : plateforme 3 707,65. (La remise d'offre est D = C% × brut, règle
+// définitive 2026-11-30 — l'ancien L = 31 017,42 était des coupons.)
 const koolCsvDataW47 = toCsv([
   ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
   ['', '', '', '20/11/2026', '2001', '', 'Resto W47', '', '', '6059.08', '0', '31017.42']
@@ -1401,8 +1407,11 @@ const koolCsvItemsW47 = toCsv([
   ['2001', '20/11/2026', 'Resto W47', 'Food', 'Menu W47', 1, 37076.50, 6059.08, 37076.50, 'Food']
 ]);
 const koolCsvOffreW47 = toCsv([
-  ['Restaurant', 'Participation', 'Tag', 'Période'],
-  ['Resto W47', '0,1', 'Toute la carte', '01/11/2026 - 30/11/2026']
+  // C% = 30 : D = 30 % × brut 37 076,50 = 11 122,95. La plateforme reste
+  // 10 % × brut = 3 707,65 (le cœur du test : partPct « 0,1 » = 10 points).
+  // L'ancien L = 31 017,42 était des coupons, pas la remise d'offre.
+  ['Restaurant', 'C%', 'Participation', 'Tag', 'Période'],
+  ['Resto W47', '30', '0,1', 'Toute la carte', '01/11/2026 - 30/11/2026']
 ]);
 
 test('partPct CSV : "0,1" vaut 10 points, "0,238" vaut 23,8 (bug ×100 Kool)', () => {
@@ -1478,7 +1487,7 @@ test('Commissions CSV : "0,238" vaut 23,8 (même motif ×100 que partPct)', () =
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
-test('Kool : partPct CSV "0,1" — chiffres W47 reproduits (plateforme 3 707,65, restaurant 27 309,77)', async () => {
+test('Kool : partPct CSV "0,1" — plateforme 3 707,65 (10 % du brut, pas 0,1 %)', async () => {
   const w = bootKool({ data: koolCsvDataW47, items: koolCsvItemsW47, offre: koolCsvOffreW47 });
   await login(w, 'proprio', 'Proprio-Test-123');
   await w.yassirSyncKoolSheets(true);
@@ -1487,16 +1496,17 @@ test('Kool : partPct CSV "0,1" — chiffres W47 reproduits (plateforme 3 707,65,
   w.yassirApplyDatePreset('ALL');
   await wait(600);
 
-  // Vue « Toute la carte » : brut 37 076,50, remise 31 017,42, règle 10 points.
-  // Plateforme = min(10 % × 37 076,50 ; 31 017,42) = 3 707,65 ; restaurant = 27 309,77.
+  // Vue « Toute la carte » : brut 37 076,50, remise d'offre D = C% 30 × brut
+  // = 11 122,95, règle 10 points. Plateforme = min(10 % × 37 076,50 ;
+  // 11 122,95) = 3 707,65 ; restaurant = 7 415,30.
   w.yassirSwitchTab('participation');
   await wait(600);
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres W47');
-  assert.equal(w.document.getElementById('partKpiRemise').textContent, '31017.42 TND', 'Remise totale W47');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '11122.95 TND', 'Remise totale W47');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '3707.65 TND', 'Plateforme W47 (10 % du brut, pas 0,1 %)');
-  assert.equal(w.document.getElementById('partKpiResto').textContent, '27309.77 TND', 'Restaurant W47');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '7415.30 TND', 'Restaurant W47');
   // KPI budget « Participation Offres » (coût restaurant) : même montant.
-  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 27309.77, 'KPI budget W47 (coût restaurant)');
+  assert.equal(w.yassirCalculerCoutParticipationOffresLivrees(w.yassirGetDeliveredRecords()), 7415.3, 'KPI budget W47 (coût restaurant)');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
@@ -3153,17 +3163,25 @@ test('Fenêtre active : décembre accepté, mai rejeté', () => {
 });
 
 // ---- Budget Kool : alertes « Budget à 90 % » et « Budget dépassé » en mode Kool ----
-// Données deck Kool (toute période) : coût = livraison gratuite (5 − K quand K < 5)
-// + part restaurant des offres Resto Alpha (règle 10 % : 2001 → 5 − 3.5 = 1.5,
-// 2006 → 5 − 4 = 1, soit 2.5) = 23.50 TND (Omar : Alpha 18 + 2.5, Gamma 3)
-// et 28.50 TND (Global : + Beta 5). Budget Kool Omar 25 TND → Omar 94 %
-// (alerte « Budget à 90 % »), Global 114 % (alerte « Budget dépassé »).
+// Données deck Kool (toute période), règle coupons 2026-11-30 (D = C% × brut,
+// L exclue) : Utilisé = LR/LG (5 − K quand K < 5) + part plateforme des
+// offres Resto Alpha. LR/LG Omar 21 (Alpha 18 + Gamma 3), Global 26 (+ Beta 5).
+// Plateforme Alpha = 10 % × brut total (214) = 21,40 (plafonnée par partPct 10,
+// D = 20 % × brut). Omar Utilisé 42,40 → 94 % avec budget 45 (alerte
+// « Budget à 90 % »), Global Utilisé 47,40 → 118 % avec budget 40 (alerte
+// « Budget dépassé »).
+// Règle « Toute la carte » Alpha avec C% (la fixture offre par défaut n'a pas
+// de C% → cPct 0 → plateforme 0 → aucune alerte).
+const notifBudgetCsvOffre = toCsv([
+  ['Restaurant', 'C%', 'Participation', 'Tag', 'Période'],
+  ['Resto Alpha', '20', '10', 'Toute la carte', '01/11/2026 - 30/11/2026']
+]);
 test('Notifications Kool : alerte Budget à 90 % avec les budgets Kool', async () => {
-  const w = bootKool({ data: koolCsvDataDeck, comm: koolCsvCommDeck, port: koolCsvPortDeck });
-  // Budgets (règle budget 2026-11-29, part plateforme) : Omar Utilisé 28,50
-  // (LR&LG 21 + plateforme 7,50) → 95 % avec budget 30 ; Global Utilisé 33,50
-  // (LR&LG 26 + plateforme 7,50) → 134 % avec budget 25.
-  w.localStorage.setItem('kool_vf_budget_v1', JSON.stringify({ byAm: { 'Omar Beldi': 30 }, global: 25 }));
+  const w = bootKool({ data: koolCsvDataDeck, comm: koolCsvCommDeck, port: koolCsvPortDeck, offre: notifBudgetCsvOffre });
+  // Budgets (règle budget 2026-11-29, part plateforme) : Omar Utilisé 42,40
+  // (LR&LG 21 + plateforme 21,40) → 94 % avec budget 45 ; Global Utilisé 47,40
+  // (LR&LG 26 + plateforme 21,40) → 118 % avec budget 40.
+  w.localStorage.setItem('kool_vf_budget_v1', JSON.stringify({ byAm: { 'Omar Beldi': 45 }, global: 40 }));
   // Feuille Budget illisible : le budget préréglé survit à la synchro auto.
   googleFailTabs.add('Budget');
   await login(w, 'proprio', 'Proprio-Test-123');
@@ -3177,8 +3195,8 @@ test('Notifications Kool : alerte Budget à 90 % avec les budgets Kool', async (
   assert.equal(w.document.getElementById('notifCntBudget').textContent, '2', 'compteur Budget Kool : 2 (Global + Omar)');
   w.yassirSetNotifCategoryFilter('BUDGET');
   const budTxt = w.document.getElementById('yassirNotifListBody').textContent;
-  assert.ok(budTxt.includes('Budget à 90 %'), 'alerte Budget Kool à 90 % absente (Omar 95 %)');
-  assert.ok(budTxt.includes('Budget dépassé'), 'alerte Budget Kool dépassé absente (Global 134 %)');
+  assert.ok(budTxt.includes('Budget à 90 %'), 'alerte Budget Kool à 90 % absente (Omar 94 %)');
+  assert.ok(budTxt.includes('Budget dépassé'), 'alerte Budget Kool dépassé absente (Global 118 %)');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 

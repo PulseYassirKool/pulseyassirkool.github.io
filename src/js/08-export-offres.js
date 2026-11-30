@@ -277,13 +277,19 @@
               // offre même si L = 0 (aucun coupon utilisé) — on ne filtre PAS
               // sur dAmt. Le correctif « dAmt > 0 » du matin est RETIRÉ.
               if (evK && evK.isPromoRestaurant) {
-                // Règle « Toute la carte » applicable (même à 0 %) : la plateforme prend
-                // partPct points du brut, le restaurant le reste de la remise (plafonné).
-                var partPlatCarte = Math.min((evK.partPct / 100) * baseCarteKool, dAmt);
-                var partRestoCarte = Math.max(0, dAmt - partPlatCarte);
+                // Règle « Toute la carte » applicable (même à 0 %) : la remise
+                // d'offre D = règle C% × brut. La colonne « Remise » (L) de Data
+                // Kool = des COUPONS à la charge de Kool : elle n'entre NI dans
+                // l'Offre NI dans la Participation (décision définitive
+                // 2026-11-30). La plateforme prend partPct points du brut, le
+                // restaurant le reste de la remise d'offre (plafonné).
+                var cPctCarte = (evK.rule && typeof evK.rule.cPct === 'number') ? evK.rule.cPct : 0;
+                var dOffreCarte = (cPctCarte / 100) * baseCarteKool;
+                var partPlatCarte = Math.min((evK.partPct / 100) * baseCarteKool, dOffreCarte);
+                var partRestoCarte = Math.max(0, dOffreCarte - partPlatCarte);
                 var e1 = getEntry(rec.am, rawArea, rawResto);
                 e1.totalOffres += 1;
-                e1.remiseTnd += dAmt;
+                e1.remiseTnd += dOffreCarte;
                 e1.partRestoTnd += partRestoCarte;
                 e1.partPlateformeTnd += partPlatCarte;
               }
