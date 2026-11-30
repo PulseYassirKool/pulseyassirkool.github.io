@@ -81,8 +81,15 @@ const isArticleHeader = (h) => h === 'article' || h.includes('article') || h.inc
 
 // Validateurs d'en-têtes (mêmes règles que le front : un onglet dont les
 // en-têtes ne correspondent pas est ignoré silencieusement).
+// Correctif 2026-11-30 (40 004 commandes fantômes Kool) : l'ancien validateur
+// acceptait n'importe quel onglet avec 'date' + N° commande — un onglet style
+// Détails (Order_id | date | Restaurant | ...) le passait et ses lignes
+// devenaient des « commandes » fantômes (0 TND, toutes livrées). On exige
+// aussi un en-tête restaurant ET une colonne argent/client propre à Data Kool.
 export function isDataKoolHeaders(h) {
-  return h.includes('date') && h.some(isOrderIdHeader);
+  return h.includes('date') && h.some(isOrderIdHeader)
+    && h.some((x) => RESTO_HEADERS.includes(x))
+    && (h.includes('montant hors frais') || h.includes('montant') || h.includes('remise') || h.includes('id client') || h.includes('montant total'));
 }
 export function isDetailsKoolHeaders(h) {
   return h.some(isOrderIdHeader) && h.some(isArticleHeader);

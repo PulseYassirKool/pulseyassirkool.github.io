@@ -1119,6 +1119,13 @@
         var s = String(val).trim();
         if (!s) return false;
         if (typeof currentBrand !== 'undefined' && currentBrand === 'kool') {
+          // Note 2026-11-30 : un format strict (4 lettres + '-' + 4 chiffres)
+          // a été tenté puis RETIRÉ — il rejetait des IDs légitimes utilisés
+          // par les tests (CMD-2, HOOD-1, lignes décalées '00:35:56') et on
+          // ne peut pas garantir que la vraie Data Kool n'en contient pas.
+          // Les fantômes sont bloqués à la source : le Worker refuse
+          // l'onglet étranger (isDataKoolHeaders) et on ne fabrique plus
+          // d'ID (normaliserLignesDataKool).
           return !/^order[\s_]*id$/i.test(s);
         }
         return /^yaf/i.test(s);

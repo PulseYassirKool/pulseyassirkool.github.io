@@ -88,7 +88,10 @@
         var currentMaxWeek = findWeekNumForIsoDate(getTodayIsoLocal());
 
         if (bannerTitle) {
-          bannerTitle.textContent = 'Yassir — ' + (activeAm === 'ALL' ? 'Global' : activeAm) + ' (' + ((isMarketOnlyViewer() || serviceMode === 'MARKET_ONLY') ? 'Market VF' : (serviceMode === 'FOOD' ? 'Food VF' : 'Tous services')) + ')';
+          // Correctif 2026-11-30 (titre « Yassir » affiché sur Kool) : le
+          // libellé de marque suit la marque active.
+          var brandLabelGa = (typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'Kool' : 'Yassir';
+          bannerTitle.textContent = brandLabelGa + ' — ' + (activeAm === 'ALL' ? 'Global' : activeAm) + ' (' + ((isMarketOnlyViewer() || serviceMode === 'MARKET_ONLY') ? 'Market VF' : (serviceMode === 'FOOD' ? 'Food VF' : 'Tous services')) + ')';
         }
 
         var headers = aoa[0].map(function (h) { return h !== null && h !== undefined ? String(h).trim().toLowerCase() : ''; });

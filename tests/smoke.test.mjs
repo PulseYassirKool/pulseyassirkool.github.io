@@ -871,17 +871,17 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
 
   // Demande 1 — section Participation, vue « Toute la carte » (par défaut).
   // Formule corrigée : plateforme = partPct % du BRUT (item total), restaurant = remise − plateforme (plafonné à la remise).
-  // 1001 (Alpha, brut 25.50, D 0) : plateforme min(2.55, 0) = 0, resto 0.
+  // 1001 (Alpha, brut 25.50, D 0) : IGNORÉE — sans remise, ce n'est pas une offre (correctif 2026-11-30).
   // 1002 (Alpha, brut 45, D 5) : plateforme 4.50, resto 0.50.
   // 1003 (Beta, sans règle, D 3) : IGNORÉE — remise Kool sans règle non comptable (règle Kool 2026-11-26 ; Yassir garde le repli 100 % plateforme).
-  // 1005 (Alpha, brut 10, D 0) : plateforme 0, resto 0.
+  // 1005 (Alpha, brut 10, D 0) : IGNORÉE — sans remise, ce n'est pas une offre (correctif 2026-11-30).
   // 1006 (Gamma, règle à participation VIDE → 0 %, D 4) : plateforme 0, resto 4.00.
   // 1007 (Delta, règle 30 %, brut 52, D 2) : plateforme plafonnée à 2.00, resto 0.
-  // Totaux : 5 offres / 11.00 / resto 4.50 / plateforme 6.50.
+  // Totaux : 3 offres / 11.00 / resto 4.50 / plateforme 6.50.
   w.yassirSwitchTab('participation');
   await wait(600);
   assert.equal(w.document.getElementById('activeSectionTitle').textContent, 'Participation des Offres');
-  assert.equal(w.document.getElementById('partKpiOffres').textContent, '5', 'Total Offres (carte)');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '3', 'Total Offres (carte)');
   assert.equal(w.document.getElementById('partKpiRemise').textContent, '11.00 TND', 'Remise totale (carte)');
   assert.equal(w.document.getElementById('partKpiResto').textContent, '4.50 TND', 'Participation restaurant (carte)');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '6.50 TND', 'Participation plateforme (carte)');
@@ -927,13 +927,14 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   w.yassirSetParticipationView('carte');
   assert.equal(w.document.getElementById('partUnattributedBanner').classList.contains('hidden'), true, 'bandeau « non attribué » visible en vue carte');
 
-  // Filtre de date : 16/11 uniquement → seule 1001 (carte : remise 0, plateforme min(2.55, 0) = 0, resto 0).
+  // Filtre de date : 16/11 uniquement → seule 1001, sans remise → ignorée
+  // (correctif 2026-11-30 : une commande sans remise n'est pas une offre).
   w.yassirSetParticipationView('carte');
   w.document.getElementById('filterDateStart').value = '2026-11-16';
   w.document.getElementById('filterDateEnd').value = '2026-11-16';
   w.yassirOnDateRangeChange();
   await wait(600);
-  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres 16/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres 16/11 (carte) — 1001 sans remise ignorée');
   assert.equal(w.document.getElementById('partKpiRemise').textContent, '0.00 TND', 'Remise 16/11 (carte)');
   assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant 16/11 (carte)');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '0.00 TND', 'Participation plateforme 16/11 (carte)');
@@ -945,13 +946,14 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   assert.ok(!note16.includes('17/11/2026'), 'pas de message de couverture le 16/11');
 
   // 18/11 : commande 1005 livrée sans détail article → message de couverture (fin au 17/11).
-  // La vue « Toute la carte » fonctionne sans détails articles : remise 0 donc plateforme 0 et resto 0.
+  // La vue « Toute la carte » ne compte plus les commandes sans remise
+  // (correctif 2026-11-30) : 1005 (remise 0) est ignorée, 0 offre le 18/11.
   w.document.getElementById('filterDateStart').value = '2026-11-18';
   w.document.getElementById('filterDateEnd').value = '2026-11-18';
   w.yassirOnDateRangeChange();
   await wait(600);
   w.yassirSetParticipationView('carte');
-  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres 18/11 (carte)');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres 18/11 (carte) — 1005 sans remise ignorée');
   assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant 18/11 (carte)');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '0.00 TND', 'Participation plateforme 18/11 (carte)');
   w.yassirSetParticipationView('article');
@@ -1949,6 +1951,98 @@ test('Yassir : règle Admin — les offres Admin ne comptent pas dans Participat
   w.yassirSetParticipationView('article');
   assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres Yassir (article) — admin exclu');
 
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Yassir : Synthèse « Prop Promo Order » = Promo Order / Commandes livrées (correctif 2026-11-30)', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // jsdom n'a pas de canvas : comme bootKool, on neutralise Chart.js (sinon
+  // renderSynth2025Panel plante sur getContext('2d') = null).
+  w.__chartConfigs = [];
+  w.Chart = class { constructor(ctx, cfg) { w.__chartConfigs.push(cfg); } destroy() {} };
+
+  const makeXlsxFile = (aoa, sheetName, fileName) => {
+    const wb = w.XLSX.utils.book_new();
+    w.XLSX.utils.book_append_sheet(wb, w.XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    const buf = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return new w.File([buf], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+
+  // 2 commandes avec Discount Type « Percentage » (promo) ; les 2 commandes
+  // mock YAF-1/YAF-2 (sans promo) sont aussi livrées → Delivered = 4,
+  // Promo Order = 2, Prop = 50,00 %. L'ancien code donnait 0,00 % (il testait
+  // « percentage » dans « Discount Amount », un montant, jamais ce mot).
+  const rowP1 = yassirRow('16/11/2026', 'YAF-7001', 'Resto Yassir A', 100, 10, 'Percentage', '');
+  const rowP2 = yassirRow('16/11/2026', 'YAF-7002', 'Resto Yassir A', 50, 5, 'Percentage', '');
+  const dataAoa = [TARGET_HEADERS_TEST.slice(), rowP1, rowP2];
+  const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp.xlsx');
+  w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
+  await waitFor(() => w.document.getElementById('filterWeekSelect').value.endsWith('|S47'));
+  w.yassirApplyDatePreset('ALL');
+  // GMV = mock YAF-1 (100) + YAF-2 (60) + P1 (100) + P2 (50) = 310.
+  await waitFor(() => w.document.getElementById('kpiGmvLivrees').textContent === '310,00 TND');
+
+  w.yassirSwitchTab('synth_global');
+  await wait(600);
+  const kpiTxt = w.document.getElementById('synthGlobalKpisBody').textContent;
+  assert.ok(kpiTxt.includes('Promo Order'), 'KPI Promo Order absent de la Synthèse');
+  assert.ok(/Promo Order\s*2/.test(kpiTxt), 'Promo Order attendu = 2 : ' + kpiTxt.slice(0, 400));
+  assert.ok(/Prop Promo Order\s*50\.00\s*%/.test(kpiTxt), 'Prop Promo Order attendu = 50.00 % : ' + kpiTxt.slice(0, 400));
+
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Kool : un onglet style Détails dans le classeur Data Kool ne crée pas de commandes fantômes (correctif 2026-11-30)', async () => {
+  const w = bootKool();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  // Référence : koolCsvData = 5 commandes (1001-1005).
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('5 commandes'), 'total Kool de référence : ' + w.document.getElementById('mainFileName').textContent);
+
+  // Onglet étranger style « Détails articles » ajouté au classeur Data Kool :
+  // en-têtes Order_id | date | Restaurant | ... — l'ancien validateur
+  // (date + N° commande) l'acceptait et ses lignes devenaient des commandes
+  // fantômes (0 TND, toutes livrées). Le correctif l'ignore.
+  setGoogleMockTabs(DATA_KOOL, {
+    'Détails': [
+      ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price', 'Discount Price', 'Original Price', 'Type'],
+      ['JGAJ-6099', '16/11/2026', 'Resto Alpha', 'Pizza', 'Pizza Margherita', 2, 12, 0, 12, 'Food'],
+      ['zNAj-3684', '17/11/2026', 'Resto Beta', 'Burger', 'Burger Classic', 1, 15, 12, 15, 'Food'],
+      ['', '18/11/2026', 'Resto Gamma', 'Pizza', 'Pizza 4 Fromages', 1, 14, 0, 14, 'Food']
+    ]
+  });
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('5 commandes'), 'total Kool gonflé par l\'onglet Détails : ' + w.document.getElementById('mainFileName').textContent);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Export CSV : le bouton « CSV actif » fonctionne sur l\'onglet Participation (correctif 2026-11-30)', async () => {
+  const w = bootKool({ data: koolCsvDataPart, items: koolCsvItemsPart, offre: koolCsvOffrePart });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  w.yassirSwitchTab('participation');
+  await wait(600);
+  // L'ancien code levait une erreur silencieuse (aoa_to_sheet(null)) : aucun
+  // téléchargement, aucune erreur visible. Le correctif exporte le tableau
+  // Participation affiché. jsdom n'implémente pas URL.createObjectURL : on
+  // le bouche pour laisser la fonction aller jusqu'au bout (clic ancre neutre).
+  w.URL.createObjectURL = () => 'blob:test';
+  w.URL.revokeObjectURL = () => {};
+  await w.yassirExportActiveCsv();
+  await wait(300);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 

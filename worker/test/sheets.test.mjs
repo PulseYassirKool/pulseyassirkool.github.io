@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { handle, hashPassword } from '../src/index.js';
 import { clearGoogleTokenCache } from '../src/google-sheets.js';
-import { findRestaurantCol, isDetailsKoolHeaders } from '../src/sheets.js';
+import { findRestaurantCol, isDataKoolHeaders, isDetailsKoolHeaders } from '../src/sheets.js';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
@@ -544,6 +544,18 @@ test('isDetailsKoolHeaders : « Order_id » (underscore) accepté (diagnostic 20
   assert.equal(isDetailsKoolHeaders(['order_id', 'article', 'quantité', 'prix']), true);
   assert.equal(isDetailsKoolHeaders(['n° commande', 'article']), true);
   assert.equal(isDetailsKoolHeaders(['date', 'montant']), false);
+});
+
+test('isDataKoolHeaders : accepte Data Kool, rejette un onglet Détails (correctif fantômes 2026-11-30)', () => {
+  // L'ancien validateur acceptait n'importe quel onglet avec 'date' + N°
+  // commande — un onglet style Détails (Order_id | date | Restaurant | ...)
+  // passait et ses lignes devenaient 40 004 « commandes » fantômes (0 TND).
+  const dataKool = ['annulé', '', 'raison annulation', 'date', 'n° commande', '', 'restaurant', '', '', 'montant hors frais', 'frais livraison', 'remise', 'montant total'];
+  assert.equal(isDataKoolHeaders(dataKool), true);
+  const details = ['order_id', 'date', 'restaurant', 'category', 'article', 'quantity', 'unit price', 'discount price', 'original price', 'type'];
+  assert.equal(isDataKoolHeaders(details), false, 'un onglet Détails ne doit pas passer pour Data Kool');
+  assert.equal(isDataKoolHeaders(['date', 'n° commande', 'restaurant']), false, 'sans colonne argent/client, ce n\'est pas Data Kool');
+  assert.equal(isDataKoolHeaders(['n° commande', 'restaurant', 'remise']), false, 'sans date, ce n\'est pas Data Kool');
 });
 
 

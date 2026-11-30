@@ -271,7 +271,11 @@
           if (isKool) {
             var evK = evaluerOffreKoolPourCommande(rawResto, c[idxOrderDay], c[idxOrderId]);
             if (view === 'carte') {
-              if (evK && evK.isPromoRestaurant) {
+              // Correctif 2026-11-30 (5 restos avec offres mais remise 0,00) :
+              // une commande sans remise (dAmt = 0) n'a pas reçu d'offre — on
+              // ne la compte pas, même si le restaurant a une règle « Toute
+              // la carte » sur la période.
+              if (evK && evK.isPromoRestaurant && dAmt > 0) {
                 // Règle « Toute la carte » applicable (même à 0 %) : la plateforme prend
                 // partPct points du brut, le restaurant le reste de la remise (plafonné).
                 var partPlatCarte = Math.min((evK.partPct / 100) * baseCarteKool, dAmt);
@@ -561,6 +565,12 @@
         if (participationViewMode === view) return;
         participationViewMode = view;
         renderParticipationPanel();
+      };
+
+      // Correctif 2026-11-30 (« CSV actif » ne téléchargeait rien sur
+      // l'onglet Participation) : expose la vue courante pour l'export CSV.
+      window.yassirGetParticipationExport = function () {
+        return { view: participationViewMode, rows: currentParticipationRows, totals: currentParticipationTotals };
       };
 
       window.yassirRenderParticipationTable = function () {

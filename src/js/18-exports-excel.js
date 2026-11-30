@@ -264,6 +264,26 @@
           if (entries.length === 0) return;
           aoa = [['restaurant name', 'commission ca']].concat(entries);
           fileName = 'Commissions_Restaurant.csv';
+        } else if (state.activeTab === 'participation') {
+          // Correctif 2026-11-30 (« CSV actif » ne téléchargeait rien) :
+          // l'onglet Participation n'avait aucune branche — `aoa` restait
+          // null et aoa_to_sheet(null) levait une erreur silencieuse.
+          var part = (typeof window.yassirGetParticipationExport === 'function') ? window.yassirGetParticipationExport() : null;
+          var pRows = (part && part.rows) || [];
+          if (pRows.length === 0) return;
+          var viewLbl = (part.view === 'article') ? 'Par_article' : (part.view === 'bogof' ? 'Bogof' : 'Toute_la_carte');
+          aoa = [['Portefeuille AM', 'Zone', 'Restaurant', 'Total Offres', 'Remise totale (TND)', 'Part restaurant (TND)', 'Part plateforme (TND)']].concat(pRows.map(function (it) {
+            return [it.am, it.area, it.resto, it.totalOffres, it.remiseTnd, it.partRestoTnd, it.partPlateformeTnd];
+          }));
+          fileName = 'Participation_' + viewLbl + '_' + suffix + '.csv';
+        }
+
+        // Correctif 2026-11-30 : les onglets sans export CSV (ex. Global
+        // Analysis) laissaient `aoa` à null — on prévient au lieu de ne rien
+        // faire (erreur silencieuse auparavant).
+        if (!aoa) {
+          showToast('Export CSV non disponible pour cet onglet.', 'info');
+          return;
         }
 
         var ws = XLSX.utils.aoa_to_sheet(aoa);

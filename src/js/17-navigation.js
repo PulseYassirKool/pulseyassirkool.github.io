@@ -2,6 +2,9 @@
          M. NAVIGATION ONGLETS, FILTRES & PAGINATION
          ======================================================================== */
       function syncLmdSidebarActiveState(tabName) {
+        // Correctif 2026-11-30 (titre « Yassir » affiché sur Kool) : le
+        // sous-titre Global Analysis suit la marque active.
+        var brandLabelNav = (typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'Kool' : 'Yassir';
         var metaMap = {
           market: { title: 'Market VF (109 colonnes)', sub: 'Commandes Market filtrées et recalculées automatiquement', icon: 'fa-solid fa-basket-shopping' },
           food: { title: 'Food VF (109 colonnes)', sub: 'Commandes Food filtrées avec calcul des temps, commissions et CA', icon: 'fa-solid fa-utensils' },
@@ -11,7 +14,7 @@
           synth_global: { title: 'Synthèse Food & Variation entre Périodes', sub: '17 KPIs ARRAYFORMULA, répartition Lundi–Dimanche et comparatif avec Data préc', icon: 'fa-solid fa-table-cells' },
           resto_analytics: { title: 'Analyse Restaurant (Top Items & Courbe Lundi–Dimanche)', sub: 'Classement des articles vendus et évolution journalière par restaurant', icon: 'fa-solid fa-store' },
           cancellations_analytics: { title: 'Analyse des Annulations (Types, % & Restaurant Rejected)', sub: 'Répartition des types d\'annulation, graphiques par jour de semaine et motifs détaillés', icon: 'fa-solid fa-ban' },
-          global_analysis: { title: 'Global Analysis — Performance Hebdomadaire (Week 01 → 53)', sub: 'Tableau hebdomadaire Yassir : Reçu, Livré, GMV, CA, AOV, Variations WoW % et % Global Livré', icon: 'fa-solid fa-globe' },
+          global_analysis: { title: 'Global Analysis — Performance Hebdomadaire (Week 01 → 53)', sub: 'Tableau hebdomadaire ' + brandLabelNav + ' : Reçu, Livré, GMV, CA, AOV, Variations WoW % et % Global Livré', icon: 'fa-solid fa-globe' },
           restaurant_analysis: { title: 'Restaurant Analysis — Growth & Drop Hebdomadaire', sub: 'Comparatif hebdomadaire par restaurant : Delivered vs AVG Last 4 Week, WoW, Promo, CVM, Raison & Offre', icon: 'fa-solid fa-arrow-trend-up' },
           kool_clients: { title: 'Clients Kool — Nouveaux vs Retours vs Réactivés', sub: 'Clients distincts par ville et par partenaire, sur la période filtrée (ID Client + New Client)', icon: 'fa-solid fa-users' },
           portefeuilles: { title: 'Portefeuilles AM & Contribution au Global', sub: 'Suivi des 7 portefeuilles Account Managers et liste des restaurants attribués', icon: 'fa-solid fa-briefcase' },

@@ -53,7 +53,6 @@
         var idxBR_TotalFoodVF = TARGET_HEADERS.indexOf('Total Food VF');
         var idxCN_DiscAmt = TARGET_HEADERS.indexOf('Discount Amount');
         var idxCO_DiscType = TARGET_HEADERS.indexOf('Discount Type');
-        var idxCR_FoodCat = TARGET_HEADERS.indexOf('Food Category');
         var idxCS_FoodItem = TARGET_HEADERS.indexOf('Food Item');
         var idxCT_AcceptedBy = TARGET_HEADERS.indexOf('Accepted By');
         var idxOrderDay = TARGET_HEADERS.indexOf('order day');
@@ -139,9 +138,14 @@
             }
 
             // Prop Promo Order = (SEARCH("Super Promo", Extract!CR) + SEARCH("Percentage", Extract!CN)) * Delivered
-            var foodCatStr = idxCR_FoodCat !== -1 ? String(c[idxCR_FoodCat] || '') : '';
-            var discAmtRawStr = idxCN_DiscAmt !== -1 ? String(c[idxCN_DiscAmt] || '') : '';
-            if (/super\s*promo/i.test(foodCatStr) || /percentage/i.test(discAmtRawStr) || isKoolDiscounted) {
+            // Correctif 2026-11-30 (Prop Promo Order 4,80 % au lieu de 32,9 %) :
+            // le numérateur testait « percentage » dans « Discount Amount » en
+            // tant que chaîne — un montant (ex. « 12.50 ») ne contient jamais
+            // ce mot, donc le 2e test ne comptait jamais rien et le numérateur
+            // ne valait que les « Super Promo » de Food Category (3 470). On
+            // teste les mêmes colonnes que Promo Order, pour que Prop =
+            // Promo Order / Commandes livrées (33 % Yassir, 49,09 % Kool).
+            if (/super\s*promo/i.test(cqStr) || /percentage/i.test(discTypeStr) || isKoolDiscounted) {
               propPromoNumerator++;
             }
           }

@@ -733,9 +733,14 @@
           var outRow = new Array(TARGET_HEADERS.length).fill('');
 
           // Colonne E (4) : N° commande
+          // Correctif 2026-11-30 (40 004 commandes fantômes Kool) : ne JAMAIS
+          // fabriquer de N° commande — une ligne sans N° valide n'est pas une
+          // commande (l'ancien 'KOOL-' + n° ligne transformait les lignes d'un
+          // onglet étranger en fausses commandes).
           var oidVal = (sRow.length > COL_E_NUM_CMD && sRow[COL_E_NUM_CMD] !== undefined && String(sRow[COL_E_NUM_CMD]).trim() !== '')
             ? String(sRow[COL_E_NUM_CMD]).trim()
-            : ('KOOL-' + r);
+            : '';
+          if (!oidVal) continue;
           if (/^(n[°o]?\s*commande|order[\s_]*id)$/i.test(oidVal)) continue;
           outRow[idxMap['order id']] = oidVal;
 
