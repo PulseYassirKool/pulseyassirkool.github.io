@@ -86,10 +86,18 @@ const isArticleHeader = (h) => h === 'article' || h.includes('article') || h.inc
 // Détails (Order_id | date | Restaurant | ...) le passait et ses lignes
 // devenaient des « commandes » fantômes (0 TND, toutes livrées). On exige
 // aussi un en-tête restaurant ET une colonne argent/client propre à Data Kool.
+// Correctif 2026-11-30 (suite, fantômes DE RETOUR : 158 122 au lieu de
+// 117 550) : UNE seule colonne argent/client ne suffit pas — un onglet
+// Détails + 'id client' (ou 'remise' / 'montant' / 'montant total') passait
+// le validateur (trou prouvé par test Node). On exige AU MOINS 2 colonnes
+// signature Data Kool. La vraie Data Kool en a 4+ (remise, id client,
+// montant total, montant hors frais, frais livraison).
+const DATA_KOOL_SIGNATURE = ['remise', 'id client', 'montant total', 'montant hors frais', 'montant', 'montant ht', 'frais livraison'];
 export function isDataKoolHeaders(h) {
+  var nbSignature = DATA_KOOL_SIGNATURE.reduce(function (n, sig) { return n + (h.includes(sig) ? 1 : 0); }, 0);
   return h.includes('date') && h.some(isOrderIdHeader)
     && h.some((x) => RESTO_HEADERS.includes(x))
-    && (h.includes('montant hors frais') || h.includes('montant') || h.includes('remise') || h.includes('id client') || h.includes('montant total'));
+    && nbSignature >= 2;
 }
 export function isDetailsKoolHeaders(h) {
   return h.some(isOrderIdHeader) && h.some(isArticleHeader);

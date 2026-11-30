@@ -742,6 +742,12 @@
             : '';
           if (!oidVal) continue;
           if (/^(n[°o]?\s*commande|order[\s_]*id)$/i.test(oidVal)) continue;
+          // Correctif 2026-11-30 (suite, fantômes DE RETOUR) : défense en
+          // profondeur — un vrai N° commande Kool ne contient jamais
+          // d'espace (yWwg-7443, CMD-2, HOOD-1) ; un nom d'article ou une
+          // date décalée oui. Une ligne d'onglet étranger qui passerait le
+          // validateur Worker est rejetée ici.
+          if (/\s/.test(oidVal)) continue;
           outRow[idxMap['order id']] = oidVal;
 
           // Colonne D (3) : Date (et heure si incluse dans la cellule)

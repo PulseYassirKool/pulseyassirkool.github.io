@@ -104,15 +104,18 @@ function cannedSheets() {
     },
     [DATA_KOOL]: {
       Data: [
-        ['Date', 'N° commande', 'Restaurant', 'Montant'],
-        ['2026-11-02', 'CMD-1', 'Resto Omar Kool', '40'],
-        ['2026-11-02', 'CMD-2', 'Resto Eya Kool', '50'],
-        ['2026-11-03', 'CMD-3', 'Resto Autre', '30']
+        // Correctif 2026-11-30 (suite) : le validateur resserré exige ≥ 2
+        // colonnes signature Data Kool — la vraie Data Kool en a 4+
+        // (Remise, ID Client, Montant Total, Montant Hors Frais).
+        ['Date', 'N° commande', 'Restaurant', 'Montant', 'Remise', 'ID Client', 'Montant Total'],
+        ['2026-11-02', 'CMD-1', 'Resto Omar Kool', '40', '0', 'C1', '40'],
+        ['2026-11-02', 'CMD-2', 'Resto Eya Kool', '50', '0', 'C2', '50'],
+        ['2026-11-03', 'CMD-3', 'Resto Autre', '30', '0', 'C3', '30']
       ],
       'Data 02-11': [
-        ['Date', 'N° commande', 'Restaurant', 'Montant'],
-        ['2026-11-03', 'CMD-2', 'Resto Eya Kool', '55'],
-        ['2026-11-04', 'CMD-4', 'Resto Omar Kool', '25']
+        ['Date', 'N° commande', 'Restaurant', 'Montant', 'Remise', 'ID Client', 'Montant Total'],
+        ['2026-11-03', 'CMD-2', 'Resto Eya Kool', '55', '0', 'C2', '55'],
+        ['2026-11-04', 'CMD-4', 'Resto Omar Kool', '25', '0', 'C4', '25']
       ]
     },
     [DETAILS]: {
@@ -556,6 +559,19 @@ test('isDataKoolHeaders : accepte Data Kool, rejette un onglet Détails (correct
   assert.equal(isDataKoolHeaders(details), false, 'un onglet Détails ne doit pas passer pour Data Kool');
   assert.equal(isDataKoolHeaders(['date', 'n° commande', 'restaurant']), false, 'sans colonne argent/client, ce n\'est pas Data Kool');
   assert.equal(isDataKoolHeaders(['n° commande', 'restaurant', 'remise']), false, 'sans date, ce n\'est pas Data Kool');
+  // Correctif 2026-11-30 (suite, fantômes DE RETOUR) : un onglet Détails +
+  // UNE SEULE colonne signature passait l'ancien validateur (trou prouvé
+  // par test Node) — il faut au moins 2 colonnes signature.
+  const baseDetails = ['order_id', 'date', 'restaurant', 'category', 'article', 'quantity', 'unit price', 'discount price', 'original price', 'type'];
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['id client'])), false, 'Détails + ID Client seul ne doit pas passer');
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['remise'])), false, 'Détails + Remise seule ne doit pas passer');
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['montant'])), false, 'Détails + Montant seul ne doit pas passer');
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['montant total'])), false, 'Détails + Montant Total seul ne doit pas passer');
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['montant hors frais'])), false, 'Détails + Montant Hors Frais seul ne doit pas passer');
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['frais livraison'])), false, 'Détails + Frais Livraison seul ne doit pas passer');
+  assert.equal(isDataKoolHeaders(baseDetails.concat(['remise', 'id client'])), true, 'Détails + 2 colonnes signature : accepté (cas limite, très improbable pour un vrai onglet Détails)');
+  assert.equal(isDataKoolHeaders(['date', 'n° commande', 'restaurant', 'montant']), false, '1 seule colonne signature ne suffit pas');
+  assert.equal(isDataKoolHeaders(['date', 'n° commande', 'restaurant', 'montant', 'remise']), true, '2 colonnes signature suffisent');
 });
 
 

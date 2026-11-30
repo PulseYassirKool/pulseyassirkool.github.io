@@ -1134,9 +1134,13 @@
           // a été tenté puis RETIRÉ — il rejetait des IDs légitimes utilisés
           // par les tests (CMD-2, HOOD-1, lignes décalées '00:35:56') et on
           // ne peut pas garantir que la vraie Data Kool n'en contient pas.
-          // Les fantômes sont bloqués à la source : le Worker refuse
-          // l'onglet étranger (isDataKoolHeaders) et on ne fabrique plus
-          // d'ID (normaliserLignesDataKool).
+          // Correctif 2026-11-30 (suite, fantômes DE RETOUR) : le Worker
+          // resserré (isDataKoolHeaders, ≥ 2 colonnes signature) bloque
+          // l'onglet étranger à la source, et on ne fabrique plus d'ID
+          // (normaliserLignesDataKool). Défense en profondeur ici : un vrai
+          // N° commande Kool ne contient jamais d'espace — un nom d'article
+          // ou une date décalée oui.
+          if (/\s/.test(s)) return false;
           return !/^order[\s_]*id$/i.test(s);
         }
         return /^yaf/i.test(s);
