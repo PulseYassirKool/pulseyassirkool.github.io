@@ -922,7 +922,10 @@
           .catch(function () { return []; });
 
         // 5. Détails des commandes Kool (Articles, Catégories, Quantités, Prix).
-        var pOrderItems = (!manualTrigger && window.yassirSliceSyncRecente && window.yassirSliceSyncRecente('details-kool', 'kool'))
+        // (Correctif 2026-11-28 : on mémorise le saut pour ne pas confondre
+        // « sautée par récence » et « en échec » dans le statut final.)
+        var detailsSkippedByRecency = (!manualTrigger && window.yassirSliceSyncRecente && window.yassirSliceSyncRecente('details-kool', 'kool'));
+        var pOrderItems = detailsSkippedByRecency
           ? Promise.resolve([])
           : yassirLireFeuilleViaApi('details-kool', { brand: 'kool', fresh: freshKool })
             .catch(function () { return []; });
@@ -946,7 +949,25 @@
           var hist2025KoolCount = results[6] || 0;
 
           var orderItemsCount = 0;
-          if (orderItemsRows && orderItemsRows.length > 1) {
+          // Correctif 2026-11-30 (Détails Kool partiels) : un onglet Détails
+          // en échec (quota Google 429) est sauté par le lecteur par tranches
+          // et la synchro continue — le jeu frais est alors INCOMPLET. La
+          // seule garde (orderItemsCount > 0) ne protégeait que du vide
+          // total : un chargement partiel ÉCRASAIT l'IndexedDB
+          // (kool_order_items_v1) avec moins de lignes et les vues
+          // « Par article » / « Bogof » baissaient sans aucun signalement.
+          // On ne sauvegarde/indexe les Détails frais que si le chargement
+          // est COMPLET (aucun onglet en échec pour details-kool) ; sinon on
+          // garde les anciennes Détails (mémoire + IndexedDB + localStorage)
+          // et on signale la synchro comme partielle.
+          var detailsFailedTabs = [];
+          try {
+            var _failedBySource = window.yassirLastSliceFailedTabsBySource || {};
+            detailsFailedTabs = _failedBySource['details-kool'] || [];
+          } catch (e) {}
+          var detailsPartial = !detailsSkippedByRecency && detailsFailedTabs.length > 0;
+          var detailsFailed = !detailsSkippedByRecency && !(orderItemsRows && orderItemsRows.length > 1);
+          if (orderItemsRows && orderItemsRows.length > 1 && !detailsPartial) {
             var lightOrderItemsRows = filtrerLignesArticlesKoolSansExtraZero(orderItemsRows);
             orderItemsCount = indexKoolOrderItemsRows(lightOrderItemsRows);
             try { safeSet('kool_vf_order_items_v1', JSON.stringify(lightOrderItemsRows)); } catch (e) {}
@@ -957,6 +978,12 @@
             // orderItemsCount > 0, comme pour localStorage).
             window.koolOrderItemsFreshFromSync = orderItemsCount > 0;
             try { if (orderItemsCount > 0 && typeof saveKoolOrderItemsToIndexedDb === 'function') saveKoolOrderItemsToIndexedDb(lightOrderItemsRows); } catch (e) {}
+          } else if (detailsPartial || detailsFailed) {
+            // Chargement partiel ou en échec : on garde les anciennes
+            // Détails. Le compteur affiché reste celui des données
+            // conservées (mémoire).
+            orderItemsCount = window.koolOrderItemsRawCount || 0;
+            try { console.warn('[Sync Kool] Détails incomplets — onglet(s) en échec : ' + detailsFailedTabs.join(', ') + ' — anciennes Détails conservées.'); } catch (e) {}
           }
 
           // A. Commissions Kool (filtre colonne APP = Kool)
@@ -1110,9 +1137,12 @@
           var dataFailed = !dataSkippedByRecency && !(rawDataRows && rawDataRows.length > 1);
 
           if (label) {
-            label.textContent = (totalDataRows > 0)
+            // Correctif 2026-11-30 (Détails Kool partiels) : ne plus afficher
+            // « Kool OK » quand les Détails sont incomplets — le libellé ne
+            // comptait que les lignes Data et masquait la perte des Détails.
+            label.textContent = (totalDataRows > 0 && !detailsPartial && !detailsFailed)
               ? ('Kool OK (' + totalDataRows + ' cmd)')
-              : 'Sync Kool (Oct, Nov & Comm.)';
+              : ((detailsPartial || detailsFailed) ? 'Sync Kool partielle (Détails incomplets)' : 'Sync Kool (Oct, Nov & Comm.)');
           }
 
           // Échec ou réussite de la synchro Kool : enregistré pour l'alerte
@@ -1121,13 +1151,28 @@
           // Une Data tentée mais en échec, sans aucune donnée en cache, n'est
           // PAS un succès : on signale l'échec au lieu d'afficher « OK ».
           if (dataFailed && totalDataRows === 0) koolSyncOk = false;
+          // Correctif 2026-11-30 (Détails Kool partiels) : des Détails
+          // incomplets (onglet en échec) ne sont pas un succès complet —
+          // les anciennes Détails sont conservées mais la synchro doit le
+          // signaler (le pied « 2/2 sources OK » ne couvrait pas les Détails).
+          if (detailsPartial || detailsFailed) koolSyncOk = false;
           noterStatutSynchro('Kool', koolSyncOk);
           if (typeof window.yassirEffacerEchecSynchro === 'function' && typeof window.yassirEnregistrerEchecSynchro === 'function') {
             if (koolSyncOk) window.yassirEffacerEchecSynchro('kool');
-            else window.yassirEnregistrerEchecSynchro('kool', 'feuilles illisibles');
+            else window.yassirEnregistrerEchecSynchro('kool', (detailsPartial || detailsFailed) ? 'détails incomplets' : 'feuilles illisibles');
           }
 
           if (manualTrigger) {
+            // Correctif 2026-11-30 (Détails Kool partiels) : avertissement
+            // explicite — les anciennes Détails sont conservées, il faut
+            // refaire une synchro pour les recharger en entier.
+            if (detailsPartial || detailsFailed) {
+              showToast(
+                '<strong>Synchronisation Kool partielle.</strong><br/>' +
+                'Détails articles incomplets' + (detailsFailedTabs.length > 0 ? ' (onglet(s) en échec : <strong>' + escapeHtml(detailsFailedTabs.join(', ')) + '</strong>)' : '') + ' — anciennes Détails conservées. Réessayez la synchro plus tard.',
+                'error'
+              );
+            }
             if (koolSyncOk) {
               showToast(
                 '<strong>Synchronisation Kool réussie !</strong><br/>' +
@@ -1137,7 +1182,7 @@
                 (hist2025KoolCount > 0 ? '<br/>• Données 2025 Kool : <strong>' + hist2025KoolCount + '</strong> lignes.' : ''),
                 'success'
               );
-            } else {
+            } else if (!(detailsPartial || detailsFailed)) {
               showToast(
                 'Impossible de lire les feuilles Kool via le serveur. Réessayez plus tard.',
                 'error'

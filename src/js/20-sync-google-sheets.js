@@ -326,7 +326,16 @@
               // bloquait le rechargement pendant 30 min — l'utilisateur restait
               // avec 0 donnée sans que l'auto-sync ne réessaie.
               if (allRows && allRows.length > 1) yassirNoterSliceSync(source, brand);
-              try { window.yassirLastSliceFailedTabs = failedTabs.slice(); } catch (e) {}
+              try {
+                window.yassirLastSliceFailedTabs = failedTabs.slice();
+                // Correctif 2026-11-30 (Détails Kool partiels) : les lectures
+                // par tranches tournent en parallèle (data-kool, details-kool,
+                // ...) — le global unique est écrasé par la dernière lecture
+                // terminée. On garde aussi la liste par source pour que la
+                // synchro Kool sache si LES DÉTAILS ont été lus en entier.
+                if (!window.yassirLastSliceFailedTabsBySource) window.yassirLastSliceFailedTabsBySource = {};
+                window.yassirLastSliceFailedTabsBySource[source] = failedTabs.slice();
+              } catch (e) {}
               return allRows || [];
             });
           });

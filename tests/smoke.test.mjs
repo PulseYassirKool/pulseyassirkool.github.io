@@ -2064,6 +2064,60 @@ test('Sync Kool : une re-synchro purge les commandes supprimées de la feuille (
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+test('Sync Kool : un onglet Détails en échec ne vide pas les anciennes Détails (robustesse 2026-11-30)', async () => {
+  const w = bootKool({ data: koolCsvDataPart, items: koolCsvItemsPart, offre: koolCsvOffrePart });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  // Référence : vue « Par article » = 1 offre / 3.00 / 1.50 / 1.50 (Burger 1002).
+  w.yassirSwitchTab('participation');
+  await wait(600);
+  w.yassirSetParticipationView('article');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres (article) de référence');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '3.00 TND', 'Remise (article) de référence');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '1.50 TND', 'Participation restaurant (article) de référence');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '1.50 TND', 'Participation plateforme (article) de référence');
+
+  // 2e synchro : l'onglet « Articles » ne contient plus que les lignes 1001
+  // (le Burger remisé 1002 a disparu) ET un nouvel onglet « Feuille 3 » est
+  // en échec (403) — le chargement Détails est donc PARTIEL. Sans le
+  // correctif, le jeu partiel écrasait l'IndexedDB et la vue article
+  // tombait à 0 offres / 0.00 TND (cas réel du 30/11 : 16 118 → 15 635).
+  const itemsMoins = csvToRows(koolCsvItemsPart).slice(0, 4); // en-tête + 3 lignes 1001
+  setGoogleMockTabs(DETAILS, {
+    Articles: itemsMoins,
+    'Feuille 3': [
+      ['Order ID', 'Date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit Price', 'Discount Price', 'Original Price', 'Type'],
+      ['1002', '17/11/2026', 'Resto Alpha', 'Super Promo', 'Burger Classic', 1, 15, 12, 15, 'Food']
+    ]
+  });
+  googleFailTabs.add('Feuille 3');
+  try {
+    await w.yassirSyncKoolSheets(true);
+  } finally {
+    googleFailTabs.delete('Feuille 3');
+  }
+  // Les anciennes Détails sont conservées : la vue article est inchangée.
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  w.yassirSwitchTab('participation');
+  await wait(600);
+  w.yassirSetParticipationView('article');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'vue article vidée par la synchro partielle');
+  assert.equal(w.document.getElementById('partKpiRemise').textContent, '3.00 TND', 'remise article perdue par la synchro partielle');
+  assert.equal(w.document.getElementById('partKpiResto').textContent, '1.50 TND', 'participation restaurant (article) perdue');
+  assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '1.50 TND', 'participation plateforme (article) perdue');
+  // Le statut de synchro signale l'échec partiel (pas de « Kool OK »).
+  assert.equal(w.yassirStatutSynchroParSource()['Kool'], false, 'synchro partielle comptée comme succès');
+  assert.equal(w.document.getElementById('labelSyncKoolSheets').textContent, 'Sync Kool partielle (Détails incomplets)', 'libellé après synchro partielle : ' + w.document.getElementById('labelSyncKoolSheets').textContent);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 test('Export CSV : le bouton « CSV actif » fonctionne sur l\'onglet Participation (correctif 2026-11-30)', async () => {
   const w = bootKool({ data: koolCsvDataPart, items: koolCsvItemsPart, offre: koolCsvOffrePart });
   await login(w, 'proprio', 'Proprio-Test-123');
