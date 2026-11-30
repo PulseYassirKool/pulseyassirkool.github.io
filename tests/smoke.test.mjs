@@ -871,17 +871,19 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
 
   // Demande 1 — section Participation, vue « Toute la carte » (par défaut).
   // Formule corrigée : plateforme = partPct % du BRUT (item total), restaurant = remise − plateforme (plafonné à la remise).
-  // 1001 (Alpha, brut 25.50, D 0) : IGNORÉE — sans remise, ce n'est pas une offre (correctif 2026-11-30).
+  // 1001 (Alpha, brut 25.50, D 0) : COMPTÉE — règle « Toute la carte », la
+  // colonne Remise (L) = coupons Kool, pas l'offre : L = 0 ne retire pas
+  // l'offre (correction 2026-11-30, retrait du filtre dAmt > 0).
   // 1002 (Alpha, brut 45, D 5) : plateforme 4.50, resto 0.50.
   // 1003 (Beta, sans règle, D 3) : IGNORÉE — remise Kool sans règle non comptable (règle Kool 2026-11-26 ; Yassir garde le repli 100 % plateforme).
-  // 1005 (Alpha, brut 10, D 0) : IGNORÉE — sans remise, ce n'est pas une offre (correctif 2026-11-30).
+  // 1005 (Alpha, brut 10, D 0) : COMPTÉE — même raison que 1001 (L = 0, offre présente).
   // 1006 (Gamma, règle à participation VIDE → 0 %, D 4) : plateforme 0, resto 4.00.
   // 1007 (Delta, règle 30 %, brut 52, D 2) : plateforme plafonnée à 2.00, resto 0.
-  // Totaux : 3 offres / 11.00 / resto 4.50 / plateforme 6.50.
+  // Totaux : 5 offres / 11.00 / resto 4.50 / plateforme 6.50.
   w.yassirSwitchTab('participation');
   await wait(600);
   assert.equal(w.document.getElementById('activeSectionTitle').textContent, 'Participation des Offres');
-  assert.equal(w.document.getElementById('partKpiOffres').textContent, '3', 'Total Offres (carte)');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '5', 'Total Offres (carte)');
   assert.equal(w.document.getElementById('partKpiRemise').textContent, '11.00 TND', 'Remise totale (carte)');
   assert.equal(w.document.getElementById('partKpiResto').textContent, '4.50 TND', 'Participation restaurant (carte)');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '6.50 TND', 'Participation plateforme (carte)');
@@ -927,14 +929,15 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   w.yassirSetParticipationView('carte');
   assert.equal(w.document.getElementById('partUnattributedBanner').classList.contains('hidden'), true, 'bandeau « non attribué » visible en vue carte');
 
-  // Filtre de date : 16/11 uniquement → seule 1001, sans remise → ignorée
-  // (correctif 2026-11-30 : une commande sans remise n'est pas une offre).
+  // Filtre de date : 16/11 uniquement → seule 1001, comptée (règle Alpha,
+  // L = 0) : la colonne Remise = coupons Kool, pas l'offre (correction
+  // 2026-11-30, retrait du filtre dAmt > 0).
   w.yassirSetParticipationView('carte');
   w.document.getElementById('filterDateStart').value = '2026-11-16';
   w.document.getElementById('filterDateEnd').value = '2026-11-16';
   w.yassirOnDateRangeChange();
   await wait(600);
-  assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres 16/11 (carte) — 1001 sans remise ignorée');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres 16/11 (carte) — 1001 comptée malgré remise 0');
   assert.equal(w.document.getElementById('partKpiRemise').textContent, '0.00 TND', 'Remise 16/11 (carte)');
   assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant 16/11 (carte)');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '0.00 TND', 'Participation plateforme 16/11 (carte)');
@@ -946,14 +949,14 @@ test('Kool : section Participation (toute la carte / par article) et colonne Pro
   assert.ok(!note16.includes('17/11/2026'), 'pas de message de couverture le 16/11');
 
   // 18/11 : commande 1005 livrée sans détail article → message de couverture (fin au 17/11).
-  // La vue « Toute la carte » ne compte plus les commandes sans remise
-  // (correctif 2026-11-30) : 1005 (remise 0) est ignorée, 0 offre le 18/11.
+  // La vue « Toute la carte » compte 1005 (règle Alpha, L = 0) : la colonne
+  // Remise = coupons Kool, pas l'offre (correction 2026-11-30).
   w.document.getElementById('filterDateStart').value = '2026-11-18';
   w.document.getElementById('filterDateEnd').value = '2026-11-18';
   w.yassirOnDateRangeChange();
   await wait(600);
   w.yassirSetParticipationView('carte');
-  assert.equal(w.document.getElementById('partKpiOffres').textContent, '0', 'Total Offres 18/11 (carte) — 1005 sans remise ignorée');
+  assert.equal(w.document.getElementById('partKpiOffres').textContent, '1', 'Total Offres 18/11 (carte) — 1005 comptée malgré remise 0');
   assert.equal(w.document.getElementById('partKpiResto').textContent, '0.00 TND', 'Participation restaurant 18/11 (carte)');
   assert.equal(w.document.getElementById('partKpiPlateforme').textContent, '0.00 TND', 'Participation plateforme 18/11 (carte)');
   w.yassirSetParticipationView('article');
@@ -2022,6 +2025,32 @@ test('Kool : un onglet style Détails dans le classeur Data Kool ne crée pas de
   w.yassirApplyDatePreset('ALL');
   await wait(600);
   assert.ok(w.document.getElementById('mainFileName').textContent.includes('5 commandes'), 'total Kool gonflé par l\'onglet Détails : ' + w.document.getElementById('mainFileName').textContent);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Sync Kool : une re-synchro purge les commandes supprimées de la feuille (purge robuste 2026-11-30)', async () => {
+  const w = bootKool();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('5 commandes'), 'total Kool de référence : ' + w.document.getElementById('mainFileName').textContent);
+
+  // La feuille ne contient plus que 3 commandes (1004 annulée et 1005
+  // retirées) : la re-synchro doit purger les lignes disparues au lieu de
+  // les garder comme « fantômes ». L'ancien nettoyage à un seul index
+  // __fileSourceIdx n'en retirait qu'une couche par synchro ; la purge
+  // robuste retire toutes les lignes Data Kool absentes des données fraîches.
+  const allRows = csvToRows(koolCsvData);
+  setGoogleMockTabs(DATA_KOOL, { Data: allRows.slice(0, 4) }); // en-tête + 1001, 1002, 1003
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('3 commandes'), 'total Kool après purge des lignes supprimées : ' + w.document.getElementById('mainFileName').textContent);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 

@@ -271,11 +271,12 @@
           if (isKool) {
             var evK = evaluerOffreKoolPourCommande(rawResto, c[idxOrderDay], c[idxOrderId]);
             if (view === 'carte') {
-              // Correctif 2026-11-30 (5 restos avec offres mais remise 0,00) :
-              // une commande sans remise (dAmt = 0) n'a pas reçu d'offre — on
-              // ne la compte pas, même si le restaurant a une règle « Toute
-              // la carte » sur la période.
-              if (evK && evK.isPromoRestaurant && dAmt > 0) {
+              // Correction 2026-11-30 (coupons Kool) : la colonne « Remise » (L)
+              // de Data Kool = des COUPONS à la charge de Kool, PAS des offres.
+              // Une commande avec une règle « Toute la carte » compte comme
+              // offre même si L = 0 (aucun coupon utilisé) — on ne filtre PAS
+              // sur dAmt. Le correctif « dAmt > 0 » du matin est RETIRÉ.
+              if (evK && evK.isPromoRestaurant) {
                 // Règle « Toute la carte » applicable (même à 0 %) : la plateforme prend
                 // partPct points du brut, le restaurant le reste de la remise (plafonné).
                 var partPlatCarte = Math.min((evK.partPct / 100) * baseCarteKool, dAmt);

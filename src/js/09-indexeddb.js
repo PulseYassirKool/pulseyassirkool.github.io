@@ -777,7 +777,13 @@
             addedCount++;
           } else {
             if (newOid) existingOrderRowIdxMap.set(newOid, state.rawSourceRows.length);
-            alignedRow.__fileSourceIdx = state.storedFilesMeta.length;
+            // Correctif 2026-11-30 (fantômes Kool) : marquer la ligne avec
+            // l'index RÉEL du fichier dans storedFilesMeta (et non
+            // storedFilesMeta.length, qui est faux quand le fichier existe
+            // déjà — les lignes mal marquées échappaient au nettoyage de la
+            // synchro et s'accumulaient comme « fantômes »).
+            var metaIdxForFile = state.storedFilesMeta.findIndex(function (m) { return m.name === fileName; });
+            alignedRow.__fileSourceIdx = metaIdxForFile !== -1 ? metaIdxForFile : state.storedFilesMeta.length;
             state.rawSourceRows.push(alignedRow);
             addedCount++;
           }

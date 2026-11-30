@@ -1019,17 +1019,36 @@
             var sheetLabel = 'Data Kool (Octobre & Novembre)';
             var existingIdx = state.storedFilesMeta.findIndex(function (m) { return m.name === sheetLabel; });
             if (existingIdx !== -1 && state.rawSourceRows && state.rawSourceRows.length > 1) {
+              // Purge robuste 2026-11-30 (fantômes Kool) : les lignes fantômes
+              // sont réparties sur plusieurs index __fileSourceIdx (marquage
+              // buggé) — le nettoyage à un seul index n'en retire qu'une
+              // couche par synchro. On retire TOUTES les lignes Data Kool :
+              // une ligne appartient à un AUTRE fichier seulement si son
+              // index pointe vers une meta de nom différent ; sinon c'est
+              // une ligne Data Kool (ou un fantôme mal marqué) et on la
+              // retire — la fusion qui suit recharge les lignes fraîches.
+              // Les metas des autres fichiers sont conservées et les index
+              // des lignes gardées sont réalignés.
+              var keptMeta = [];
+              var oldToNewIdx = new Map();
+              state.storedFilesMeta.forEach(function (m, mi) {
+                if (m.name !== sheetLabel) {
+                  oldToNewIdx.set(mi, keptMeta.length);
+                  keptMeta.push(m);
+                }
+              });
               var cleaned = [state.rawSourceRows[0]];
               for (var r = 1; r < state.rawSourceRows.length; r++) {
                 var row = state.rawSourceRows[r];
-                if (row.__fileSourceIdx === existingIdx) continue;
-                if (typeof row.__fileSourceIdx === 'number' && row.__fileSourceIdx > existingIdx) {
-                  row.__fileSourceIdx = row.__fileSourceIdx - 1;
+                var sIdx = row.__fileSourceIdx;
+                if (typeof sIdx === 'number' && oldToNewIdx.has(sIdx)) {
+                  row.__fileSourceIdx = oldToNewIdx.get(sIdx);
+                  cleaned.push(row);
                 }
-                cleaned.push(row);
+                // Sinon : ligne Data Kool ou fantôme mal marqué → retirée.
               }
               state.rawSourceRows = cleaned;
-              state.storedFilesMeta.splice(existingIdx, 1);
+              state.storedFilesMeta = keptMeta;
             }
             addedDataCount = fusionnerNouveauFichierDansArchive(sheetLabel, normalizedData);
             if (addedDataCount > 0) {
