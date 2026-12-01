@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { handle, hashPassword } from '../src/index.js';
 import { clearGoogleTokenCache } from '../src/google-sheets.js';
-import { findRestaurantCol, isDataKoolHeaders, isDetailsKoolHeaders } from '../src/sheets.js';
+import { findRestaurantCol, isDataKoolHeaders, isDataYassirHeaders, isDetailsKoolHeaders } from '../src/sheets.js';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
@@ -572,6 +572,15 @@ test('isDataKoolHeaders : accepte Data Kool, rejette un onglet Détails (correct
   assert.equal(isDataKoolHeaders(baseDetails.concat(['remise', 'id client'])), true, 'Détails + 2 colonnes signature : accepté (cas limite, très improbable pour un vrai onglet Détails)');
   assert.equal(isDataKoolHeaders(['date', 'n° commande', 'restaurant', 'montant']), false, '1 seule colonne signature ne suffit pas');
   assert.equal(isDataKoolHeaders(['date', 'n° commande', 'restaurant', 'montant', 'remise']), true, '2 colonnes signature suffisent');
+  // Correctif anti-course 2026-12-01 : les en-têtes Yassir (export brut
+  // Oct/Nov) ne doivent JAMAIS passer pour Data Kool — le Worker est
+  // innocent du retour des fantômes (01/12 ~01:06 : c'est une course front,
+  // la synchro historique Yassir fusionnait dans l'état Kool). L'export
+  // Yassir n'a ni colonne 'date' ni colonne signature Kool ('remise',
+  // 'id client', 'montant total'... : il a 'discount amount', 'item total').
+  const yassirHeaders = ['country', 'city', 'area', 'order day', 'order time', 'delivered day', 'order id', 'payment method', 'transaction id', 'customer name', 'restaurant id', 'restaurant name', 'services', 'status', 'driver name', 'item total', 'delivery amount', 'amount to restaurant', 'coupon', 'discount amount', 'cancellation reason', 'customer id', 'new client', 'polygone client'];
+  assert.equal(isDataKoolHeaders(yassirHeaders), false, 'les en-têtes Yassir ne doivent pas passer pour Data Kool');
+  assert.equal(isDataYassirHeaders(yassirHeaders), true, 'les en-têtes Yassir doivent passer leur propre validateur');
 });
 
 

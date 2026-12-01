@@ -2118,6 +2118,44 @@ test('Sync Kool : un onglet Détails en échec ne vide pas les anciennes Détail
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+test('Anti-course : bascule vers Kool pendant la lecture historique Yassir ne pollue pas l\'archive Kool (correctif 2026-12-01)', async () => {
+  const w = bootKool();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // Référence Kool : koolCsvData = 5 commandes (1001-1005).
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('5 commandes'), 'total Kool de référence : ' + w.document.getElementById('mainFileName').textContent);
+
+  // Retour Yassir, puis synchro historique SANS attendre : la lecture des
+  // tranches data-oct/data-nov est asynchrone — on bascule vers Kool
+  // pendant qu'elle est encore en cours, comme l'utilisateur le 01/12
+  // ~01:06 (auto-sync en arrière-plan). Sans le correctif, le handler de
+  // fin fusionnait les lignes Yassir (YAF-1, YAF-2) dans l'état Kool et
+  // les persistait dans l'archive Kool (cas réel : 117 550 → 158 122).
+  w.yassirSwitchBrand('yassir');
+  await wait(600);
+  const histPromise = w.yassirSyncHistoricalSheets(true);
+  // Bascule SYNCHRONE vers Kool, avant que le .then de la synchro ne tourne.
+  w.yassirSwitchBrand('kool');
+  await histPromise;
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('5 commandes'), 'archive Kool polluée par la synchro historique Yassir : ' + w.document.getElementById('mainFileName').textContent);
+
+  // La synchro a bien fait son travail côté Yassir : YAF-1 (Oct) + YAF-2
+  // (Nov) sont dans l'archive Yassir, pas dans Kool.
+  w.yassirSwitchBrand('yassir');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  assert.ok(w.document.getElementById('mainFileName').textContent.includes('2 commandes'), 'historique Yassir non chargé : ' + w.document.getElementById('mainFileName').textContent);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 test('Export CSV : le bouton « CSV actif » fonctionne sur l\'onglet Participation (correctif 2026-11-30)', async () => {
   const w = bootKool({ data: koolCsvDataPart, items: koolCsvItemsPart, offre: koolCsvOffrePart });
   await login(w, 'proprio', 'Proprio-Test-123');

@@ -612,6 +612,11 @@
           if (manualTrigger) return window.yassirSyncKoolSheets(true);
           return Promise.resolve();
         }
+        // Correctif anti-course 2026-12-01 : la synchro historique ne traite
+        // que Yassir — on capture la marque de travail ('yassir') pour la
+        // restaurer dans le .then si l'utilisateur a basculé (ex. vers Kool)
+        // pendant la lecture (voir prologue/épilogue ci-dessous).
+        var wasBrand = (typeof currentBrand !== 'undefined' && currentBrand) || 'yassir';
         var icon = document.getElementById('iconSyncHistSheets');
         var label = document.getElementById('labelSyncHistSheets');
         if (icon) {
@@ -649,6 +654,22 @@
         });
 
         return Promise.all(promises).then(function (results) {
+          // Correctif anti-course 2026-12-01 (fantômes Kool DE RETOUR,
+          // 01/12 ~01:06 : 117 550 → 158 122, +40 572) : la lecture des
+          // tranches dure plusieurs minutes ; si l'utilisateur bascule vers
+          // Kool pendant ce temps, ce handler tournait avec currentBrand =
+          // 'kool' et fusionnait les lignes Yassir dans l'état Kool (puis
+          // saveArchiveToIndexedDb() les persistait dans l'archive Kool,
+          // clé kool_cumulative_data_exp). Comme yassirSyncKoolSheets, on
+          // restaure la marque d'origine AVANT de fusionner/persister, puis
+          // on revient à la marque consultée (épilogue en fin de handler).
+          var brandAtEnd = currentBrand;
+          var brandSwitched = (brandAtEnd !== wasBrand);
+          if (brandSwitched) {
+            saveCurrentStateToBrandCache(brandAtEnd);
+            currentBrand = wasBrand;
+            restoreBrandCacheToState(wasBrand);
+          }
           var loadedMonths = [];
           var failedMonths = [];
           var totalAddedRows = 0;
@@ -696,29 +717,36 @@
             // marque active, sinon une bascule de marque restaure l'ancienne
             // semaine (ou aucune) au lieu de celle qui vient d'être appliquée.
             saveCurrentStateToBrandCache('yassir');
-            if (!state.dateStart && !state.dateEnd) {
-              updateDatePresetButtonsUI('ALL');
-            } else {
-              updateDatePresetButtonsUI('');
-            }
-
             var totalRowsInBase = Math.max(0, state.rawSourceRows.length - 1);
             var nbFiles = state.storedFilesMeta.length;
-            document.getElementById('mainFileName').textContent = nbFiles + ' source(s) • ' + totalRowsInBase.toLocaleString('fr-FR') + ' commandes';
-            document.getElementById('mainFileName').title = state.storedFilesMeta.map(function (m) { return m.name; }).join(', ');
-            document.getElementById('mainFileSub').textContent = state.minAvailableDate && state.maxAvailableDate
-              ? ('Période globale : ' + state.minAvailableDate + ' → ' + state.maxAvailableDate)
-              : 'Base cloud synchronisée';
-            document.getElementById('badgeSourceStatus').textContent = nbFiles + ' source(s)';
-            document.getElementById('badgeSourceStatus').className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#00897B]';
-            if (isOwnerAdmin()) document.getElementById('btnResetAll').classList.remove('hidden');
+            // Anti-course : si l'utilisateur consulte une autre marque (Kool),
+            // les totaux et le recalcul ci-dessous concernent Yassir — on ne
+            // les applique pas à l'interface Kool (l'épilogue restaure l'état
+            // Kool tel quel ; la prochaine bascule recalculera).
+            if (!brandSwitched) {
+              if (!state.dateStart && !state.dateEnd) {
+                updateDatePresetButtonsUI('ALL');
+              } else {
+                updateDatePresetButtonsUI('');
+              }
+              document.getElementById('mainFileName').textContent = nbFiles + ' source(s) • ' + totalRowsInBase.toLocaleString('fr-FR') + ' commandes';
+              document.getElementById('mainFileName').title = state.storedFilesMeta.map(function (m) { return m.name; }).join(', ');
+              document.getElementById('mainFileSub').textContent = state.minAvailableDate && state.maxAvailableDate
+                ? ('Période globale : ' + state.minAvailableDate + ' → ' + state.maxAvailableDate)
+                : 'Base cloud synchronisée';
+              document.getElementById('badgeSourceStatus').textContent = nbFiles + ' source(s)';
+              document.getElementById('badgeSourceStatus').className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#00897B]';
+              if (isOwnerAdmin()) document.getElementById('btnResetAll').classList.remove('hidden');
+            }
 
             if (label) label.textContent = 'Mai–Nov OK (' + loadedMonths.length + '/7)';
 
             saveArchiveToIndexedDb();
-            executerTraitementMetier();
-            if (state.activeTab === 'global_analysis') window.yassirRenderGlobalAnalysis();
-            if (state.activeTab === 'restaurant_analysis') window.yassirRenderRestaurantAnalysis();
+            if (!brandSwitched) {
+              executerTraitementMetier();
+              if (state.activeTab === 'global_analysis') window.yassirRenderGlobalAnalysis();
+              if (state.activeTab === 'restaurant_analysis') window.yassirRenderRestaurantAnalysis();
+            }
 
             if (manualTrigger || totalAddedRows > 0) {
               var msg = '<strong>Historique Google Sheets synchronisé !</strong><br/>' +
@@ -739,6 +767,13 @@
             }
           }
           noterStatutSynchro('Octobre & Novembre', loadedMonths.length > 0 && failedMonths.length === 0);
+          // Épilogue anti-course : revenir à la marque que l'utilisateur
+          // consulte (l'état Yassir frais est déjà sauvegardé dans son cache
+          // de marque et persisté en IndexedDB ci-dessus).
+          if (brandSwitched) {
+            currentBrand = brandAtEnd;
+            restoreBrandCacheToState(brandAtEnd);
+          }
         });
       };
 

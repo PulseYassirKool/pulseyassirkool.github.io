@@ -689,6 +689,28 @@
 
       function fusionnerNouveauFichierDansArchive(fileName, newAoa) {
         if (!newAoa || newAoa.length < 2) return 0;
+        // Défense anti-course 2026-12-01 (fantômes Kool DE RETOUR, 01/12
+        // ~01:06) : refuser de fusionner un fichier d'une marque dans
+        // l'archive de l'autre marque. Un fichier historique Yassir
+        // (« Octobre (Google Sheets) », « Novembre (Google Sheets) »)
+        // fusionné pendant que la marque active est Kool voit ses lignes
+        // manglées par le mapping Kool à positions fixes (restaurant =
+        // date, GMV 0, toutes livrées) — et inversement pour un fichier Kool
+        // (« Data Kool (Octobre & Novembre) ») sous Yassir. La fusion
+        // incohérente est ignorée (0 ligne), sans faire échouer la synchro.
+        if (typeof currentBrand !== 'undefined') {
+          var fileNameLow = String(fileName || '').toLowerCase();
+          var fileIsYassirHistory = fileNameLow.indexOf('google sheets') !== -1 && fileNameLow.indexOf('kool') === -1;
+          var fileIsKool = fileNameLow.indexOf('kool') !== -1;
+          if (currentBrand === 'kool' && fileIsYassirHistory) {
+            try { console.warn('[anti-course] Fusion refusée : fichier Yassir « ' + fileName + ' » alors que la marque active est Kool.'); } catch (e) {}
+            return 0;
+          }
+          if (currentBrand === 'yassir' && fileIsKool) {
+            try { console.warn('[anti-course] Fusion refusée : fichier Kool « ' + fileName + ' » alors que la marque active est Yassir.'); } catch (e) {}
+            return 0;
+          }
+        }
         if (typeof currentBrand !== 'undefined' && currentBrand === 'kool') {
           newAoa = filterOutMarketRowsForKool(normaliserLignesDataKool(newAoa));
           if (!newAoa || newAoa.length < 2) return 0;

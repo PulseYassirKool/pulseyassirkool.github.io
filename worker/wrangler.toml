@@ -16,5 +16,5 @@ tag = "v1"
 new_sqlite_classes = ["RateLimiter"]
 
 [vars]
-ALLOWED_ORIGIN = "https://pulseyassirkool.github.io"   # plusieurs origines : séparées par des virgules
+ALLOWED_ORIGIN = "https://pulseyassirkool.github.io,https://localhost"   # plusieurs origines : séparées par des virgules
 # Secrets (jamais dans ce fichier) : npx wrangler secret put JWT_SECRET   |   npx wrangler secret put LEGACY_SALT
