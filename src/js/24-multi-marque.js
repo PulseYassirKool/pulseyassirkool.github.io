@@ -985,6 +985,18 @@
             orderItemsCount = window.koolOrderItemsRawCount || 0;
             try { console.warn('[Sync Kool] Détails incomplets — onglet(s) en échec : ' + detailsFailedTabs.join(', ') + ' — anciennes Détails conservées.'); } catch (e) {}
           }
+          // Correctif 2026-12-01 (pied « 2/2 sources OK » trompeur) : quand
+          // les Détails sont sautées par récence (< 30 min), elles ne sont
+          // pas relues — le compteur affiché est celui du cache. Les
+          // Détails ne sont « OK » que si elles ont été chargées en entier
+          // dans cette synchro, ou si le cache en contient vraiment (sinon
+          // le pied afficherait « sources OK » alors que les vues
+          // « Par article » / « Bogof » sont vides).
+          if (detailsSkippedByRecency) {
+            orderItemsCount = window.koolOrderItemsRawCount || 0;
+          }
+          var detailsOk = (orderItemsRows && orderItemsRows.length > 1 && !detailsPartial)
+            || (detailsSkippedByRecency && orderItemsCount > 0);
 
           // A. Commissions Kool (filtre colonne APP = Kool)
           var parsedKoolComm = parseCommissionRows(commRows, 'Kool');
@@ -1012,6 +1024,20 @@
           // C2. Bogof Kool (onglet « Bogof ») : participation telle quelle
           // (« Participation 2ème article », DT) ; la date vient de la ligne détail.
           var koolBogofRules = (bogofRows && bogofRows.length > 1 && typeof parseBogofRows === 'function') ? parseBogofRows(bogofRows) : [];
+          // Garde-fou 2026-12-01 (règles Bogof réduites dans la feuille :
+          // 33 règles le 01/12 contre 99 en cache) : ne jamais écraser de
+          // bonnes règles en cache par un jeu réduit venu de la feuille.
+          // Si le jeu frais est plus petit que le cache, on garde le cache
+          // et on signale — même principe que le fix robustesse Détails
+          // (ne sauvegarder que si le chargement est complet).
+          var cachedBogofRules = loadKoolStoredBogof();
+          var bogofFreshCount = koolBogofRules.length;
+          var bogofKeptFromCache = false;
+          if (bogofFreshCount > 0 && cachedBogofRules.length > bogofFreshCount) {
+            koolBogofRules = cachedBogofRules.slice();
+            bogofKeptFromCache = true;
+            try { console.warn('[Sync Kool] Règles Bogof incomplètes — feuille : ' + bogofFreshCount + ' règles, cache : ' + cachedBogofRules.length + ' — anciennes règles conservées.'); } catch (e) {}
+          }
           if (koolBogofRules.length > 0) {
             safeSet('kool_vf_bogof_v1', JSON.stringify(koolBogofRules));
             brandArchives.kool.bogofRules = koolBogofRules.slice();
@@ -1156,10 +1182,14 @@
           // les anciennes Détails sont conservées mais la synchro doit le
           // signaler (le pied « 2/2 sources OK » ne couvrait pas les Détails).
           if (detailsPartial || detailsFailed) koolSyncOk = false;
+          // Correctif 2026-12-01 (pied « 2/2 sources OK » trompeur) : des
+          // Détails absentes du cache (sautées par récence après une synchro
+          // partielle) ne sont pas un succès complet non plus.
+          if (!detailsOk) koolSyncOk = false;
           noterStatutSynchro('Kool', koolSyncOk);
           if (typeof window.yassirEffacerEchecSynchro === 'function' && typeof window.yassirEnregistrerEchecSynchro === 'function') {
             if (koolSyncOk) window.yassirEffacerEchecSynchro('kool');
-            else window.yassirEnregistrerEchecSynchro('kool', (detailsPartial || detailsFailed) ? 'détails incomplets' : 'feuilles illisibles');
+            else window.yassirEnregistrerEchecSynchro('kool', (detailsPartial || detailsFailed) ? 'détails incomplets' : (!detailsOk ? 'détails absents' : 'feuilles illisibles'));
           }
 
           if (manualTrigger) {
@@ -1170,6 +1200,17 @@
               showToast(
                 '<strong>Synchronisation Kool partielle.</strong><br/>' +
                 'Détails articles incomplets' + (detailsFailedTabs.length > 0 ? ' (onglet(s) en échec : <strong>' + escapeHtml(detailsFailedTabs.join(', ')) + '</strong>)' : '') + ' — anciennes Détails conservées. Réessayez la synchro plus tard.',
+                'error'
+              );
+            }
+            // Garde-fou Bogof 2026-12-01 : jeu frais réduit dans la feuille —
+            // les anciennes règles sont conservées, il faut restaurer les
+            // règles dans Google Sheets (Historique des versions) avant que
+            // la synchro puisse les recharger.
+            if (bogofKeptFromCache) {
+              showToast(
+                '<strong>Règles Bogof incomplètes — anciennes règles conservées.</strong><br/>' +
+                'Feuille : <strong>' + bogofFreshCount + '</strong> règles, cache : <strong>' + cachedBogofRules.length + '</strong>. Restaurez les règles dans Google Sheets avant de synchroniser.',
                 'error'
               );
             }

@@ -180,11 +180,12 @@
             ? ((st.livraisonGratuiteCount / globalStats.livraisonGratuiteCount) * 100).toFixed(1)
             : '0.0';
           // Budget de la carte : même règle que la carte profil
-          // (commit 4b2bf18f) — budget de l'AM s'il a une ligne, sinon
-          // budget global de la marque active si l'utilisateur voit tout
-          // (proprio / lecture seule), sinon budget inconnu : « — »
-          // partout, jamais 0,00 ni reste négatif. Les montants LR/LG et
-          // offres restent ceux de l'AM ; seul le budget vient du résolveur.
+          // (commit 4b2bf18f, correctif 2026-12-01) — budget de l'AM s'il
+          // a une ligne, sinon budget inconnu : « — » partout, jamais
+          // 0,00 ni reste négatif, et jamais le budget global (un AM sans
+          // ligne, ex. Eya Majdoub, n'affiche pas « Budget global »).
+          // Les montants LR/LG et offres restent ceux de l'AM ; seul le
+          // budget vient du résolveur.
           var budgetRes = (typeof window.yassirResoudreBudgetCarteProfil === 'function')
             ? window.yassirResoudreBudgetCarteProfil(am)
             : { stats: st, budgetTnd: st.budgetTnd, budgetConnu: st.budgetTnd > 0, libelle: 'Budget AM' };
@@ -388,11 +389,12 @@
             ? ((st.totalOffres / globalStats.totalOffres) * 100).toFixed(1)
             : '0.0';
           // Budget de la carte : même règle que la carte profil
-          // (commit 4b2bf18f) — budget de l'AM s'il a une ligne, sinon
-          // budget global de la marque active si l'utilisateur voit tout
-          // (proprio / lecture seule), sinon budget inconnu : « — »
-          // partout, jamais 0,00 ni reste négatif. Les montants LR/LG et
-          // offres restent ceux de l'AM ; seul le budget vient du résolveur.
+          // (commit 4b2bf18f, correctif 2026-12-01) — budget de l'AM s'il
+          // a une ligne, sinon budget inconnu : « — » partout, jamais
+          // 0,00 ni reste négatif, et jamais le budget global (un AM sans
+          // ligne, ex. Eya Majdoub, n'affiche pas « Budget global »).
+          // Les montants LR/LG et offres restent ceux de l'AM ; seul le
+          // budget vient du résolveur.
           var budgetRes = (typeof window.yassirResoudreBudgetCarteProfil === 'function')
             ? window.yassirResoudreBudgetCarteProfil(am)
             : { stats: st, budgetTnd: st.budgetTnd, budgetConnu: st.budgetTnd > 0, libelle: 'Budget AM' };

@@ -145,6 +145,23 @@
         return [];
       }
 
+      // Nombre de portefeuilles AM affichés pour la marque active (correctif
+      // 2026-12-01 : l'en-tête disait « 7 » alors que 8 cartes sont affichées
+      // sur Yassir ; 7 sur Kool, Eya exclue). Utilisé par l'en-tête proprio
+      // et le sous-titre de navigation de la section Portefeuilles.
+      function yassirNombrePortefeuillesAm() {
+        try {
+          var list = getAllowedAmListForCurrentUser();
+          if (Array.isArray(list) && list.length > 0) return list.length;
+        } catch (e) {}
+        try {
+          var isKool = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+          return isKool ? AM_AGENTS.length - 1 : AM_AGENTS.length;
+        } catch (e) {}
+        return AM_AGENTS.length;
+      }
+      window.yassirNombrePortefeuillesAm = yassirNombrePortefeuillesAm;
+
       function escapeHtml(str) {
         return String(str)
           .replace(/&/g, '&amp;')
@@ -255,7 +272,7 @@
           if (mainSourceCard) mainSourceCard.classList.remove('lg:col-span-2');
           if (commImportCard) commImportCard.classList.remove('hidden');
           if (tabBtnComm) tabBtnComm.classList.remove('hidden');
-          scopeSubtitle.textContent = 'Propriétaire Admin • Accès complet aux 7 Portefeuilles AM, édition des listes & commissions';
+          scopeSubtitle.textContent = 'Propriétaire Admin • Accès complet aux ' + yassirNombrePortefeuillesAm() + ' Portefeuilles AM, édition des listes & commissions';
           ownerAdminSection.classList.remove('hidden');
           amReadOnlyBanner.classList.add('hidden');
           tabLabelPortefeuilles.textContent = 'Portefeuilles AM';

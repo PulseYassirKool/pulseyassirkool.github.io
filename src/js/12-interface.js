@@ -359,9 +359,9 @@
 
         // Mise à jour de l'encart Profil AM (LR/LG & Budget du périmètre).
         // Le budget affiché est toujours celui du périmètre des dépenses :
-        // budget de l'AM du périmètre, ou budget global (proprio / lecture)
-        // quand l'AM n'a pas de ligne de budget. Budget absent = « — »,
-        // jamais 0 ni un reste négatif.
+        // budget de l'AM du périmètre (correctif 2026-12-01 : un AM sans
+        // ligne de budget affiche « — », jamais le budget global).
+        // Budget absent = « — », jamais 0 ni un reste négatif.
         var profileScopeAm = (currentUser && currentUser.role === 'am' && currentUser.amName)
           ? currentUser.amName
           : activeFilter;

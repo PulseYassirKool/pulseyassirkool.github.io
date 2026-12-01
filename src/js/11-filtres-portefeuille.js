@@ -215,7 +215,12 @@
         if (st && st.budgetTnd > 0) {
           return { stats: st, budgetTnd: st.budgetTnd, budgetConnu: true, libelle: 'Budget AM', scope: scopeAm };
         }
-        if (typeof canViewAllPortfolios === 'function' && canViewAllPortfolios()) {
+        // Correctif 2026-12-01 (carte Eya) : le repli « Budget global » ne
+        // vaut que pour le périmètre global lui-même. Pour une carte AM
+        // précise, un AM sans ligne de budget affiche « — », jamais le
+        // budget global (Eya Majdoub affichait « Budget global 1 450 000 »
+        // au lieu de « — »).
+        if (scopeAm === 'ALL' && typeof canViewAllPortfolios === 'function' && canViewAllPortfolios()) {
           var stGlobal = calculerStatsPourAm('ALL');
           if (stGlobal && stGlobal.budgetTnd > 0) {
             return { stats: stGlobal, budgetTnd: stGlobal.budgetTnd, budgetConnu: true, libelle: 'Budget global', scope: 'ALL' };

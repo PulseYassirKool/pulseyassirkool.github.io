@@ -2487,7 +2487,7 @@ test('Notifications Yassir : alerte Budget dépassé à 90 % puis 100 % (global)
 // Règle : budget du périmètre connu -> périmètre tel quel ; sinon, pour un
 // compte qui voit tout (proprio / lecture), budget global face aux dépenses
 // globales ; sinon « — », jamais 0 ni un reste négatif.
-test('Carte profil : budget global pour un compte sans budget personnel, « — » si aucun budget', async () => {
+test('Carte profil : « — » pour un AM sans ligne de budget (jamais le budget global), « — » si aucun budget', async () => {
   // Dates relatives (jamais de date absolue figée : la CI casse sinon).
   const fmtFR = (d) => String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
   const ilYAJours = (n) => fmtFR(new Date(Date.now() - n * 86400000));
@@ -2559,16 +2559,18 @@ test('Carte profil : budget global pour un compte sans budget personnel, « — 
   ];
   const budgets = { byAm: { 'Omar Beldi': 1000, 'Nour Ali': 500 }, global: 1500 };
 
-  // (a) Lecture seule, filtre sur Eya (sans ligne de budget) -> budget global.
+  // (a) Lecture seule, filtre sur Eya (sans ligne de budget) -> « — »
+  // (correctif 2026-12-01 : un AM sans ligne n'affiche JAMAIS le budget
+  // global ; les montants restent ceux d'Eya, sans % faute de budget).
   const wA = await build(budgets, 'ahmed.marrouki', 'Ahmed-Test-12345', rowsStd);
   wA.yassirSelectAmFilter('Eya Majdoub');
   assert.equal(wA.document.getElementById('lmdProfileBudgetCard').classList.contains('hidden'), false, 'carte cachée (a)');
-  assert.equal(cardTxt(wA, 'profileBudgetLabel'), 'Budget global :', 'libellé (a)');
-  assert.equal(cardTxt(wA, 'profileBudgetTnd'), '1500.00 TND', 'budget global (a)');
-  assert.equal(cardTxt(wA, 'profileLrLgTnd'), '15.00 TND (1.0%)', 'LR&LG global (a)');
-  assert.equal(cardTxt(wA, 'profileOfferPartTnd'), '0.00 TND (0.0%)', 'offres global (a)');
-  assert.equal(cardTxt(wA, 'profileLrLgVsBudgetAmPct'), '1.0%', '% global (a)');
-  assert.equal(cardTxt(wA, 'profileRemainingBudgetTnd'), '1485.00 TND', 'reste global (a)');
+  assert.equal(cardTxt(wA, 'profileBudgetLabel'), 'Budget AM :', 'libellé (a)');
+  assert.equal(cardTxt(wA, 'profileBudgetTnd'), '—', 'budget « — » (a)');
+  assert.equal(cardTxt(wA, 'profileLrLgTnd'), '0.00 TND', 'LR&LG Eya (a)');
+  assert.equal(cardTxt(wA, 'profileOfferPartTnd'), '0.00 TND', 'offres Eya (a)');
+  assert.equal(cardTxt(wA, 'profileLrLgVsBudgetAmPct'), '—', '% « — » (a)');
+  assert.equal(cardTxt(wA, 'profileRemainingBudgetTnd'), '—', 'reste « — » (a)');
 
   // (b) AM avec sa propre ligne de budget -> son budget, comportement inchangé.
   const wB = await build(budgets, 'omar.beldi', 'Omar-Test-12345', rowsStd);
@@ -2609,11 +2611,11 @@ test('Carte profil : budget global pour un compte sans budget personnel, « — 
 // Mêmes données que le test de la carte profil (Omar LR&LG 15 + offres 0 = 15 ;
 // Nour 0 + 5 = 5 ; Eya 0 + 20 = 20 ; global LR&LG 15, offres 25, total 40).
 // Budgets : Omar 1000, Nour 500, global 1500 ; Eya n'a pas de ligne.
-// Attendu : AM avec ligne -> son budget ; AM sans ligne vu par un compte qui
-// voit tout -> budget global ; aucun budget connu -> « — » partout, jamais
-// 0,00 ni reste négatif. Les montants restent ceux de l'AM, seul le budget
-// vient du résolveur (Budget AM / Budget global).
-test('Cartes Portefeuilles : budget AM, budget global, « — » si aucun budget', async () => {
+// Attendu : AM avec ligne -> son budget ; AM sans ligne -> « — »
+// (correctif 2026-12-01, jamais le budget global) ; aucun budget connu ->
+// « — » partout, jamais 0,00 ni reste négatif. Les montants restent ceux
+// de l'AM, seul le budget vient du résolveur.
+test('Cartes Portefeuilles : budget AM, « — » si aucun budget (jamais le budget global pour un AM sans ligne)', async () => {
   const fmtFR = (d) => String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
   const ilYAJours = (n) => fmtFR(new Date(Date.now() - n * 86400000));
 
@@ -2680,7 +2682,8 @@ test('Cartes Portefeuilles : budget AM, budget global, « — » si aucun budget
   ];
   const budgets = { byAm: { 'Omar Beldi': 1000, 'Nour Ali': 500 }, global: 1500 };
 
-  // (a) Lecture seule : Omar et Nour ont leur budget, Eya (sans ligne) -> global.
+  // (a) Lecture seule : Omar et Nour ont leur budget, Eya (sans ligne) -> « — »
+  // (correctif 2026-12-01 : un AM sans ligne n'affiche jamais le budget global).
   const wA = await build(budgets, 'ahmed.marrouki', 'Ahmed-Test-12345', rowsStd);
   const omarA = carte(wA, 'Omar Beldi');
   assert.ok(omarA.textContent.includes('Budget AM (TND)'), 'libellé Omar (a)');
@@ -2697,12 +2700,12 @@ test('Cartes Portefeuilles : budget AM, budget global, « — » si aucun budget
   assert.ok(nourA.textContent.includes('500.00 TND'), 'reste Nour (a)');
   assert.ok(nourA.textContent.includes('0.00 TND (0.0%)'), 'offres Nour (a)');
   const eyaA = carte(wA, 'Eya Majdoub');
-  assert.ok(eyaA.textContent.includes('Budget global (TND)'), 'libellé Eya = global (a) : ' + eyaA.textContent.slice(0, 400));
-  assert.ok(eyaA.textContent.includes('1500.00 TND'), 'budget global Eya (a)');
-  // Eya sans règle non plus → part plateforme 0, reste = global 1500.
-  assert.ok(eyaA.textContent.includes('1500.00 TND'), 'reste Eya = global (a)');
-  assert.ok(eyaA.textContent.includes('0.00 TND (0.0%)'), 'offres Eya (a)');
-  assert.ok(eyaA.textContent.includes('0.0 %'), '% Eya (a)');
+  assert.ok(eyaA.textContent.includes('Budget AM (TND)'), 'libellé Eya = Budget AM (a) : ' + eyaA.textContent.slice(0, 400));
+  assert.ok(/Budget AM \(TND\)<\/span><strong[^>]*>—<\/strong>/.test(eyaA.innerHTML), 'budget Eya « — » (a)');
+  assert.ok(/Reste Budget \(TND\)<\/span><strong[^>]*>—<\/strong>/.test(eyaA.innerHTML), 'reste Eya « — » (a)');
+  assert.ok(/% Budget Utilisé \(LR\/LG \+ Offres\)<\/span><strong[^>]*>—<\/strong>/.test(eyaA.innerHTML), '% Eya « — » (a)');
+  // Eya sans règle non plus → part plateforme 0 ; montants propres à Eya, sans %.
+  assert.ok(eyaA.textContent.includes('0.00 TND (—)'), 'montants Eya sans % (a)');
   assert.ok(!wA.document.getElementById('amSummaryCardsGrid').textContent.includes('-'), 'signe négatif dans les cartes (a)');
 
   // (b) Aucun budget chargé -> « — » partout, jamais 0,00 ni reste négatif.
@@ -4623,5 +4626,33 @@ test('Sync Kool : une Data en échec ne vide pas le cache existant (pas de « Ko
   assert.ok(newCalls.some(function (u) { return u.includes('/api/sheets/data-kool'); }), 'la 2e synchro n\'a pas tenté de lire la Data (garde anti-parallèle bloquante ?)');
   // Le cache est préservé : le libellé montre toujours le TOTAL (7), pas 0.
   assert.equal(label.textContent, 'Kool OK (7 cmd)', 'le cache Data a été vidé par la synchro en échec : ' + label.textContent);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// Garde-fou Bogof 2026-12-01 : le 01/12, l'onglet « Bogof » de la feuille ne
+// contenait plus que 33 règles (toutes Aziza) contre 99 en cache — une Sync
+// Kool aurait écrasé les bonnes règles par le jeu réduit et fait tomber la
+// vue Bogof à ~11 restaurants. Le garde-fou garde le cache quand le jeu
+// frais est plus petit, et avertit. Ce test prouve que le cache survit.
+test('Garde-fou Bogof : une synchro Kool ne doit pas écraser les règles en cache par un jeu réduit de la feuille (correctif 2026-12-01)', async () => {
+  const w = bootKool({ data: koolCsvDataBogof, items: koolCsvItemsBogof, offre: koolCsvOffreBogof, bogof: koolCsvBogof });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // 1re synchro : 3 règles Bogof en cache.
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  assert.equal(w.yassirGetBogofRules().length, 3, 'règles Bogof initiales : 3');
+  // 2e synchro : la feuille ne contient plus qu'1 règle (cas réel 01/12).
+  const koolCsvBogofReduit = toCsv([
+    ['Area', 'Restaurant', 'Responsable AM', 'C%', 'C% Globale', 'Article', 'Prix article', '2ème Article (prix)', 'Participation 2ème article', 'Spécificité', "Détails de l'offre", 'Start Date', 'End Date', 'Période'],
+    ['Tunis', 'Resto Alpha', 'Omar Beldi', '20', '', 'Pizza Polo', '25', '12', '6', '', 'Buy 1 Get 1 Free', '', '', '']
+  ]);
+  setGoogleMockData({ data: koolCsvDataBogof, items: koolCsvItemsBogof, offre: koolCsvOffreBogof, bogof: koolCsvBogofReduit });
+  await w.yassirSyncKoolSheets(true);
+  await wait(600);
+  // Le garde-fou garde les 3 règles en cache (pas d'écrasement par le jeu réduit).
+  assert.equal(w.yassirGetBogofRules().length, 3, 'règles Bogof écrasées par le jeu réduit : ' + JSON.stringify(w.yassirGetBogofRules().map(function (r) { return r.article; })));
+  // Les 3 règles d'origine sont bien là (pas seulement 3 règles quelconques).
+  assert.ok(w.yassirGetBogofRules().some(function (r) { return r.article === 'Sandwich A76'; }), 'règle Sandwich A76 perdue');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
