@@ -2156,6 +2156,31 @@ test('Anti-course : bascule vers Kool pendant la lecture historique Yassir ne po
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+test('Bascule de marque : le sous-titre Portefeuilles et la barre supérieure suivent la marque (8 Yassir / 7 Kool, correctif 2026-12-02)', async () => {
+  const w = bootKool();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // Connexion sur Yassir (marque par défaut) : 8 portefeuilles.
+  assert.ok(w.document.getElementById('headerScopeSubtitle').textContent.includes('8 Portefeuilles AM'), 'barre supérieure Yassir : ' + w.document.getElementById('headerScopeSubtitle').textContent);
+  w.yassirSwitchTab('portefeuilles');
+  await wait(400);
+  assert.ok(w.document.getElementById('activeSectionSubtitle').textContent.includes('8 portefeuilles'), 'sous-titre section Yassir : ' + w.document.getElementById('activeSectionSubtitle').textContent);
+
+  // Bascule vers Kool SANS changer d'onglet : les deux textes doivent passer à 7
+  // (avant le correctif, ils restaient figés à la marque de la connexion).
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  assert.ok(w.document.getElementById('headerScopeSubtitle').textContent.includes('7 Portefeuilles AM'), 'barre supérieure Kool : ' + w.document.getElementById('headerScopeSubtitle').textContent);
+  assert.ok(w.document.getElementById('activeSectionSubtitle').textContent.includes('7 portefeuilles'), 'sous-titre section Kool : ' + w.document.getElementById('activeSectionSubtitle').textContent);
+
+  // Retour Yassir : les deux textes repassent à 8.
+  w.yassirSwitchBrand('yassir');
+  await wait(600);
+  assert.ok(w.document.getElementById('headerScopeSubtitle').textContent.includes('8 Portefeuilles AM'), 'barre supérieure retour Yassir : ' + w.document.getElementById('headerScopeSubtitle').textContent);
+  assert.ok(w.document.getElementById('activeSectionSubtitle').textContent.includes('8 portefeuilles'), 'sous-titre section retour Yassir : ' + w.document.getElementById('activeSectionSubtitle').textContent);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 test('Export CSV : le bouton « CSV actif » fonctionne sur l\'onglet Participation (correctif 2026-11-30)', async () => {
   const w = bootKool({ data: koolCsvDataPart, items: koolCsvItemsPart, offre: koolCsvOffrePart });
   await login(w, 'proprio', 'Proprio-Test-123');

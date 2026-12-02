@@ -1256,6 +1256,12 @@
         _amStatsCache.clear();
         _notifCacheSig = '';
 
+        // Correctif 2026-12-02 (textes « 7 portefeuilles » figés après bascule) :
+        // le sous-titre de section et la barre supérieure suivent la marque
+        // active (8 Yassir, 7 Kool) — ils n'étaient mis à jour qu'à la connexion.
+        if (typeof syncLmdSidebarActiveState === 'function') syncLmdSidebarActiveState(state.activeTab);
+        if (typeof window.yassirMettreAJourScopeSubtitle === 'function') window.yassirMettreAJourScopeSubtitle();
+
         // 1. Affichage immédiat (0 ms) si les données de cette marque sont déjà en mémoire
         if (state.marketRows.length > 0 || state.foodRows.length > 0) {
           mettreAJourBarreDatesEtFichiers();

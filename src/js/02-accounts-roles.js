@@ -162,6 +162,21 @@
       }
       window.yassirNombrePortefeuillesAm = yassirNombrePortefeuillesAm;
 
+      // Sous-titre de la barre supérieure (correctif 2026-12-02 : le nombre
+      // de portefeuilles était figé à la marque de la connexion — il suit
+      // désormais aussi la bascule de marque, 8 Yassir / 7 Kool). Seul le
+      // rôle proprio affiche un nombre ; les autres rôles gardent le texte
+      // posé à la connexion (aucun nombre, indépendant de la marque).
+      function yassirMettreAJourScopeSubtitle() {
+        try {
+          if (!currentUser || currentUser.role !== 'owner') return;
+          var scopeSubtitleEl = document.getElementById('headerScopeSubtitle');
+          if (!scopeSubtitleEl) return;
+          scopeSubtitleEl.textContent = 'Propriétaire Admin • Accès complet aux ' + yassirNombrePortefeuillesAm() + ' Portefeuilles AM, édition des listes & commissions';
+        } catch (e) {}
+      }
+      window.yassirMettreAJourScopeSubtitle = yassirMettreAJourScopeSubtitle;
+
       function escapeHtml(str) {
         return String(str)
           .replace(/&/g, '&amp;')
@@ -272,7 +287,7 @@
           if (mainSourceCard) mainSourceCard.classList.remove('lg:col-span-2');
           if (commImportCard) commImportCard.classList.remove('hidden');
           if (tabBtnComm) tabBtnComm.classList.remove('hidden');
-          scopeSubtitle.textContent = 'Propriétaire Admin • Accès complet aux ' + yassirNombrePortefeuillesAm() + ' Portefeuilles AM, édition des listes & commissions';
+          yassirMettreAJourScopeSubtitle();
           ownerAdminSection.classList.remove('hidden');
           amReadOnlyBanner.classList.add('hidden');
           tabLabelPortefeuilles.textContent = 'Portefeuilles AM';
