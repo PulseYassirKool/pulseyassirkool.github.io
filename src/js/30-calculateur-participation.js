@@ -1,8 +1,8 @@
       /* ========================================================================
-         30. CALCULATEUR PARTICIPATION — top 5 best sellers par restaurant
+         30. CALCULATEUR PARTICIPATION — top 10 best sellers par restaurant
          ------------------------------------------------------------------------
          But : pour chaque restaurant (Yassir d'abord, Kool ensuite), sur la
-         période filtrée du site, montrer les 5 articles les plus vendus
+         période filtrée du site, montrer les 10 articles les plus vendus
          (quantité livrée), leur prix propre (sans offre), et combien la
          plateforme peut participer au maximum sur une offre article
          (-10 % à -50 %, boutons preset) ou un Bogof (2ème article offert)
@@ -45,7 +45,9 @@
          -> restaurant reçoit 9,28 x (1 - 21,99 % + 10 %) = 8,1664.
 
          Food cost + Bogof (décision proprio 2026-12-05, modes exclusifs) :
-         le food cost ne concerne QUE le Bogof. Switch OFF = offre article
+         switcher Bogof présent dans les DEUX marques (Yassir + Kool).
+         Le food cost ne concerne QUE le Bogof.
+         Switch OFF = offre article
          uniquement (aucune colonne food cost/Bogof, boutons remise
          visibles). Switch ON = Bogof uniquement (colonnes offre article
          et boutons remise masqués) : le client paie 1 article, le 2ème
@@ -74,6 +76,9 @@
 
       var CALCULATEUR_REMISES_PCT = [10, 15, 20, 25, 30, 35, 40, 45, 50];
       var CALCULATEUR_PAGE_SIZE = 25;
+      // Nombre d'articles best sellers par restaurant (décision proprio
+      // 2026-12-05 : top 10 partout, recherche + tous, Yassir + Kool).
+      var CALCULATEUR_TOP_N = 10;
       // Plafond de vraisemblance d'un prix unitaire d'article (au-delà, la
       // valeur observée est corrompue : extra, erreur de saisie, date lue
       // comme montant… elle ne doit pas empoisonner le prix propre).
@@ -507,9 +512,11 @@
         return calculateurFinaliserRestos(parCle);
       }
 
-      // Top 5 best sellers (quantité décroissante, nom en départage) avec
-      // prix propre résolu (null si aucune observation).
-      function calculateurTop5(articles) {
+      // Top 10 best sellers (quantité décroissante, nom en départage)
+      // avec prix propre résolu (null si aucune observation = « — »,
+      // jamais inventé ; rangs 6-10 plus souvent sans prix). Moins de
+      // 10 articles vendus = on montre ce qu'il y a, sans remplissage.
+      function calculateurTop10(articles) {
         return (Array.isArray(articles) ? articles : [])
           .filter(function (a) { return a && a.quantite > 0; })
           .slice()
@@ -517,7 +524,7 @@
             if (b.quantite !== a.quantite) return b.quantite - a.quantite;
             return String(a.nom).toLowerCase().localeCompare(String(b.nom).toLowerCase(), 'fr');
           })
-          .slice(0, 5)
+          .slice(0, CALCULATEUR_TOP_N)
           .map(function (a) {
             return {
               nom: a.nom,
@@ -536,7 +543,7 @@
       window.yassirCalcFoodCost = calculateurFoodCost;
       window.yassirCalcAgregerYassir = calculateurAgregerYassir;
       window.yassirCalcAgregerKool = calculateurAgregerKool;
-      window.yassirCalcTop5 = calculateurTop5;
+      window.yassirCalcTop10 = calculateurTop10;
       window.yassirCalcTauxDerive = calculateurTauxDerive;
       window.yassirCalcResoudreTauxCommission = calculateurResoudreTauxCommission;
 
@@ -549,9 +556,12 @@
       var calcPartManuellePct = null;
       // Food cost global : % du prix propre (défaut 40 %, ajustable).
       var calcFoodCostPct = CALCULATEUR_FOOD_COST_PCT_DEFAUT;
-      // Bogof derrière un switcher, modes EXCLUSIFS : OFF = offre
-      // article uniquement (défaut), ON = Bogof uniquement.
+      // Bogof derrière un switcher (Yassir + Kool), modes EXCLUSIFS :
+      // OFF = offre article uniquement (défaut), ON = Bogof uniquement.
       var calcBogofActif = false;
+      function calculateurEstKool() {
+        return (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+      }
       var calcViewMode = 'recherche';
       var calcSelectedRestoCle = '';
       var calcFilterQuery = '';
@@ -596,7 +606,9 @@
           for (var i = 0; i < s.length; i++) commHash = ((commHash * 31) + s.charCodeAt(i)) | 0;
         });
         commEmpreinte += commHash;
-        var cacheKey = String(state._calcRevision || 0) + '|' + (isKool ? 'kool' : 'yassir') + '|' +
+        // Préfixe versionné top10 : invalide toute agrégation top 5
+        // encore en cache mémoire (passage top 10 du 2026-12-05).
+        var cacheKey = 'top' + CALCULATEUR_TOP_N + '|' + String(state._calcRevision || 0) + '|' + (isKool ? 'kool' : 'yassir') + '|' +
           getEffectiveAmFilter() + '|' + getPolygonFilterKey() + '|' +
           state.marketRows.length + '|' + state.foodRows.length + '|' +
           commEmpreinte + '|' +
@@ -682,7 +694,7 @@
             if (!resto.area && info.ville) resto.area = info.ville;
           }
           resto.commission = calculateurTauxCommission(resto, isKool);
-          resto.top5 = calculateurTop5(resto.articles);
+          resto.top10 = calculateurTop10(resto.articles);
         });
 
         _calculateurCache = { key: cacheKey, restos: restos, note: note };
@@ -782,7 +794,7 @@
       }
 
       function calculateurBlocRestoHtml(resto) {
-        var lignes = resto.top5.map(function (article, idx) {
+        var lignes = resto.top10.map(function (article, idx) {
           return calculateurLigneArticleHtml(resto, article, idx + 1);
         }).join('');
         if (!lignes) {
@@ -826,12 +838,11 @@
             : 'px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 hover:bg-[#F3EBFF] transition cursor-pointer';
         });
 
-        // Modes exclusifs : switch OFF = offre article uniquement
-        // (boutons remise visibles, champ food cost masqué) ; switch
-        // ON = Bogof uniquement (colonnes offre article + boutons
-        // remise masqués, champ food cost visible). Le switch et le
-        // champ participation manuelle restent visibles dans les
-        // deux modes.
+        // Modes exclusifs (Yassir + Kool) : switch OFF = offre article
+        // uniquement (boutons remise visibles, champ food cost
+        // masqué) ; switch ON = Bogof uniquement (colonnes offre
+        // article + boutons remise masqués, champ food cost visible).
+        // Le champ participation manuelle reste visible partout.
         var bogofSwitch = document.getElementById('calcBogofSwitch');
         if (bogofSwitch) bogofSwitch.checked = calcBogofActif;
         document.querySelectorAll('#panelCalculateur .calc-bogof-col').forEach(function (th) {
@@ -874,7 +885,7 @@
         var nbSansCommission = 0;
         restos.forEach(function (resto) {
           if (!resto.commission || resto.commission.taux === null) nbSansCommission += 1;
-          resto.top5.forEach(function (article) {
+          resto.top10.forEach(function (article) {
             if (article.prix === null) nbSansPrix += 1;
             else if (resto.commission && resto.commission.taux !== null) nbCalculables += 1;
           });
@@ -952,11 +963,11 @@
           '</div>' +
           '<p class="text-xs text-slate-500 mt-1">' + escapeHtml(meta) + '</p>';
 
-        if (selected.top5.length === 0) {
+        if (selected.top10.length === 0) {
           tbody.innerHTML = '<tr><td colspan="' + Number(calculateurNbColonnes()) + '" class="px-4 py-8 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
           return;
         }
-        tbody.innerHTML = selected.top5.map(function (article, idx) {
+        tbody.innerHTML = selected.top10.map(function (article, idx) {
           return calculateurLigneArticleHtml(selected, article, idx + 1);
         }).join('');
       }
@@ -1024,7 +1035,8 @@
          Export Excel / CSV (vue courante, journalisé comme les autres exports)
          ======================================================================== */
       function calculateurConstruireExport() {
-        var isKool = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+        var isKool = calculateurEstKool();
+        var bogofActif = calcBogofActif;
         var restos = calculateurCollecterRestos().restos;
         var cible = [];
         var suffixe = 'Global';
@@ -1054,7 +1066,7 @@
           'Rang', 'Article',
           'Quantité vendue (période)', 'Prix propre (TND)'
         ];
-        if (calcBogofActif) {
+        if (bogofActif) {
           headers = headers.concat([
             'Food cost %', 'Food cost 2ème (TND)',
             'Bogof commission plateforme (TND)',
@@ -1077,7 +1089,7 @@
         cible.forEach(function (resto) {
           var taux = resto.commission ? resto.commission.taux : null;
           var source = resto.commission && resto.commission.source ? (sourceLibelle[resto.commission.source] || '') : '';
-          resto.top5.forEach(function (article, idx) {
+          resto.top10.forEach(function (article, idx) {
             var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct, calcFoodCostPct);
             var foodCost = calculateurFoodCost(article.prix, calcFoodCostPct);
             var row = [
@@ -1091,7 +1103,7 @@
               article.quantite,
               article.prix === null ? '' : article.prix
             ];
-            if (calcBogofActif) {
+            if (bogofActif) {
               row = row.concat([
                 article.prix === null ? '' : calcFoodCostPct,
                 foodCost === null ? '' : foodCost,
@@ -1126,7 +1138,7 @@
 
         var dateStr = new Date().toISOString().slice(0, 10);
         var fileName = (isKool ? 'KOOL' : 'YASSIR') + '_Calculateur_Participation_' +
-          (calcBogofActif ? 'Bogof' : calcRemisePct + 'pct') + '_' + suffixe + '_' + dateStr + '.xlsx';
+          (bogofActif ? 'Bogof' : calcRemisePct + 'pct') + '_' + suffixe + '_' + dateStr + '.xlsx';
         return { headers: headers, rows: rows, fileName: fileName };
       }
       window.yassirCalcConstruireExport = calculateurConstruireExport;
@@ -1189,9 +1201,9 @@
         renderCalculateurPanel();
       };
 
-      // Switch Bogof : bascule le mode exclusif (OFF offre article
-      // uniquement, ON Bogof uniquement) dans les deux vues et
-      // l'export ; le food cost n'existe qu'en mode Bogof.
+      // Switch Bogof (Yassir + Kool) : bascule le mode exclusif
+      // (OFF offre article uniquement, ON Bogof uniquement) dans les
+      // deux vues et l'export ; le food cost n'existe qu'en mode Bogof.
       window.yassirCalcSetBogof = function (actif) {
         calcBogofActif = !!actif;
         renderCalculateurPanel();

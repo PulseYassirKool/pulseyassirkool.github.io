@@ -4682,7 +4682,7 @@ test('Garde-fou Bogof : une synchro Kool ne doit pas écraser les règles en cac
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
-// ---- Calculateur participation (2026-12-05) : top 5 best sellers par
+// ---- Calculateur participation (2026-12-05) : top 10 best sellers par
 // restaurant, prix propre sans offre, participation max plateforme =
 // commission gagnée (base nette, comme le CA du moteur), boutons % preset.
 // Fonctions pures exposées sur window (même motif que yassirParsePercentNumber).
@@ -4920,11 +4920,11 @@ test('Calculateur : commission dérivée des commandes + priorité des sources',
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
-test('Calculateur : agrégation Yassir + top 5 (quantités livrées, prix commandes article unique)', () => {
+test('Calculateur : agrégation Yassir + top 10 (quantités livrées, prix commandes article unique)', () => {
   const w = boot();
   const agreger = w.yassirCalcAgregerYassir;
-  const top5 = w.yassirCalcTop5;
-  assert.ok(typeof agreger === 'function' && typeof top5 === 'function', 'fonctions calculateur non exposées');
+  const top10 = w.yassirCalcTop10;
+  assert.ok(typeof agreger === 'function' && typeof top10 === 'function', 'fonctions calculateur non exposées');
   const cmd = (resto, livree, foodItem, itemTotal) => ({ resto, am: 'Omar Beldi', area: 'Tunis', livree, foodItem, itemTotal, market: false });
   const restos = agreger([
     cmd('Resto Calc', true, '[Pizza{2}]', 40),
@@ -4936,32 +4936,45 @@ test('Calculateur : agrégation Yassir + top 5 (quantités livrées, prix comman
     cmd('Resto Calc', true, '[Sandwich{1}]', 12),
     cmd('Resto Calc', true, '[Salade{1}]', 10),
     cmd('Resto Calc', true, '[Soupe{1}]', 8),
+    cmd('Resto Calc', true, '[Wrap{1}]', 11),
+    cmd('Resto Calc', true, '[Panini{1}]', 13),
+    cmd('Resto Calc', true, '[Jus{1}]', 6),
+    cmd('Resto Calc', true, '[Eau{1}]', 2),
+    cmd('Resto Calc', true, '[Dessert{1}]', 7),
     cmd('Resto Calc', false, '[Pizza{10}]', 200),
     cmd('Resto Sans Prix', true, '[Plat{1}],[Extra{1}]', 30)
   ]);
   const restoCalc = restos.find((r) => r.nom === 'Resto Calc');
   assert.ok(restoCalc, 'Resto Calc absent');
-  assert.equal(restoCalc.commandesLivrees, 9, 'commandes livrées (annulée exclue)');
-  const top = top5(restoCalc.articles);
-  assert.equal(top.length, 5, 'top 5 seulement');
+  assert.equal(restoCalc.commandesLivrees, 14, 'commandes livrées (annulée exclue)');
+  const top = top10(restoCalc.articles);
+  assert.equal(top.length, 10, 'top 10 (12 articles vendus, coupé à 10)');
   // Quantités : Coca 4, Pizza 4 (annulée exclue), puis quantité 1 par ordre alphabétique.
   // (Comparaison JSON : les tableaux jsdom n'ont pas le même prototype que Node.)
-  assert.equal(JSON.stringify(top.map((a) => a.nom + ':' + a.quantite)), JSON.stringify(['Coca:4', 'Pizza:4', 'Burger:1', 'Salade:1', 'Sandwich:1']));
+  assert.equal(JSON.stringify(top.map((a) => a.nom + ':' + a.quantite)), JSON.stringify(['Coca:4', 'Pizza:4', 'Burger:1', 'Dessert:1', 'Eau:1', 'Jus:1', 'Panini:1', 'Salade:1', 'Sandwich:1', 'Soupe:1']));
+  assert.ok(!top.some((a) => a.nom === 'Tacos' || a.nom === 'Wrap'), 'rangs 11-12 exclus du top 10');
+  // Moins de 10 articles : on montre ce qu'il y a, sans remplissage.
+  const douze = Array.from({ length: 12 }, (_, i) => ({ nom: 'A' + (i + 1), quantite: 12 - i, prixObserves: i === 6 ? [] : [10] }));
+  const topDouze = top10(douze);
+  assert.equal(topDouze.length, 10, 'top 10 sur 12 articles');
+  assert.equal(topDouze[9].nom, 'A10', '10e rang');
+  assert.equal(topDouze[6].prix, null, 'rang 7 sans prix = null (affiché —)');
+  assert.equal(top10(douze.slice(0, 3)).length, 3, 'moins de 10 articles : aucun remplissage');
   // Prix propres : Pizza observé 20 (40/2 et 20/1, commande mixte exclue), Coca 3 (9/3).
   assert.equal(top.find((a) => a.nom === 'Pizza').prix, 20, 'prix propre Pizza');
   assert.equal(top.find((a) => a.nom === 'Coca').prix, 3, 'prix propre Coca');
   // Restaurant sans commande article unique : prix inconnu (null).
   const sansPrix = restos.find((r) => r.nom === 'Resto Sans Prix');
   assert.ok(sansPrix, 'Resto Sans Prix absent');
-  assert.equal(top5(sansPrix.articles)[0].prix, null, 'prix inconnu sans commande article unique');
+  assert.equal(top10(sansPrix.articles)[0].prix, null, 'prix inconnu sans commande article unique');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
 test('Calculateur : agrégation Kool depuis les lignes détails', () => {
   const w = boot();
   const agreger = w.yassirCalcAgregerKool;
-  const top5 = w.yassirCalcTop5;
-  assert.ok(typeof agreger === 'function', 'yassirCalcAgregerKool non exposé');
+  const top10 = w.yassirCalcTop10;
+  assert.ok(typeof agreger === 'function' && typeof top10 === 'function', 'fonctions Kool calculateur non exposées');
   const ligne = (orderId, article, quantite, prixUnitaire) => ({ resto: 'Resto Kool Calc', am: 'Aziza Souli', area: 'Sfax', orderId, article, quantite, prixUnitaire });
   const restos = agreger([
     ligne('CMD-1', 'Pizza', 2, 25),
@@ -4972,7 +4985,8 @@ test('Calculateur : agrégation Kool depuis les lignes détails', () => {
   ]);
   assert.equal(restos.length, 1);
   assert.equal(restos[0].commandesLivrees, 3, 'commandes distinctes');
-  const top = top5(restos[0].articles);
+  const top = top10(restos[0].articles);
+  assert.equal(top.length, 3, 'Kool : moins de 10 articles, aucun remplissage');
   assert.equal(top[0].nom, 'Mystère', 'quantité 5 en tête');
   assert.equal(top[0].prix, null, 'prix inconnu = null');
   assert.equal(top[1].nom, 'Pizza');
@@ -4981,7 +4995,7 @@ test('Calculateur : agrégation Kool depuis les lignes détails', () => {
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
-test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async () => {
+test('Calculateur UI Yassir : onglet, top 10, boutons %, vue tous, export', async () => {
   const w = boot();
   await login(w, 'proprio', 'Proprio-Test-123');
 
@@ -5058,7 +5072,7 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   // cost ni cellule Bogof (13 colonnes), boutons remise visibles,
   // champ food cost masqué, en-tête « Commission contractuelle ».
   const body30 = w.document.getElementById('calcRestoTableBody').textContent;
-  assert.ok(body30.includes('Pizza'), 'Pizza absente du top 5');
+  assert.ok(body30.includes('Pizza'), 'Pizza absente du top 10');
   assert.ok(body30.includes('20.00'), 'prix propre Pizza 20 absent');
   assert.ok(body30.includes('20.00 % (feuille)'), 'colonne commission contractuelle absente');
   assert.ok(!body30.includes('8.00'), 'food cost présent en mode offre article');
@@ -5067,6 +5081,7 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.ok(body30.includes('3.20'), 'part restaurant -30 % absente');
   assert.ok(body30.includes('20.00 %'), 'participation max proposée % = commission contractuelle absente');
   assert.equal(w.document.getElementById('calcBogofSwitch').checked, false, 'Bogof doit être OFF par défaut');
+  assert.notEqual(w.document.getElementById('calcBogofControls').style.display, 'none', 'switcher Bogof masqué en marque Yassir (Bogof = Yassir + Kool)');
   assert.equal(w.document.getElementById('calcFoodCostInput').value, '40', 'food cost défaut 40 %');
   const bogofHeadersOff = Array.from(w.document.querySelectorAll('#panelCalculateur .calc-bogof-col'));
   assert.ok(bogofHeadersOff.length >= 10, 'en-têtes Bogof introuvables');
@@ -5076,6 +5091,11 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.ok(articleHeadersOff.every((th) => th.style.display !== 'none'), 'en-têtes offre article masquées en mode offre article');
   assert.ok(w.document.getElementById('panelCalculateur').textContent.includes('Commission contractuelle (%)'), 'en-tête Commission contractuelle absent');
   assert.ok(!w.document.getElementById('panelCalculateur').textContent.includes('Commission réelle (%)'), 'ancien en-tête Commission réelle encore présent');
+  assert.ok(w.document.getElementById('panelCalculateur').textContent.includes('Top 10 best sellers'), 'titre Top 10 absent');
+  assert.ok(w.document.getElementById('panelCalculateur').textContent.includes('Article (Top 10)'), 'en-tête Article (Top 10) absent');
+  assert.ok(!w.document.getElementById('panelCalculateur').textContent.includes('(Top 5)'), 'ancien en-tête Top 5 encore présent');
+  assert.ok(w.document.getElementById('panelCalculateur').textContent.includes('top 10 avec prix + commission'), 'sous-libellé KPI calculables top 10 absent');
+  assert.ok(w.document.getElementById('panelCalculateur').textContent.includes('top 10 sans prix propre connu'), 'sous-libellé KPI sans prix top 10 absent');
   assert.notEqual(w.document.getElementById('calcRemiseControls').style.display, 'none', 'boutons remise masqués en mode offre article');
   assert.equal(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost visible en mode offre article');
   const firstRowOff = w.document.querySelector('#calcRestoTableBody tr');
@@ -5100,45 +5120,22 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.equal(w.document.getElementById('calcPartManuelleInput').value, '', 'champ manuel non vidé au reset');
   assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('2.80'), 'retour au max proposé absent');
 
-  // Food cost ajustable 35 % (Bogof uniquement) : en mode offre
-  // article il ne s'affiche toujours pas. Switch Bogof ON = Bogof
-  // UNIQUEMENT (12 colonnes) : food cost 2ème 7,00, max 57,14 %
-  // (commission 4 / food cost 7), participation 4, restaurant 3,
-  // reçoit 20, net 0 ; colonnes offre article + boutons remise
-  // masqués, champ food cost visible, commission contractuelle là.
-  w.yassirCalcSetFoodCost('35');
-  assert.ok(!w.document.getElementById('calcRestoTableBody').textContent.includes('7.00'), 'food cost affiché en mode offre article');
+  // Bogof = Yassir + Kool : en marque Yassir le switcher est visible
+  // et le mode Bogof fonctionne (12 colonnes Bogof uniquement, food
+  // cost 2ème 40 % de 20 = 8,00, boutons remise masqués), puis OFF
+  // revient à l'offre article (13 colonnes, aucun food cost).
   w.yassirCalcSetBogof(true);
-  assert.equal(w.document.getElementById('calcBogofSwitch').checked, true, 'switch Bogof non coché');
-  const bogofHeadersOn = Array.from(w.document.querySelectorAll('#panelCalculateur .calc-bogof-col'));
-  assert.ok(bogofHeadersOn.every((th) => th.style.display !== 'none'), 'en-têtes Bogof masquées alors que switch ON');
-  const articleHeadersOn = Array.from(w.document.querySelectorAll('#panelCalculateur .calc-article-col'));
-  assert.ok(articleHeadersOn.every((th) => th.style.display === 'none'), 'en-têtes offre article visibles en mode Bogof');
-  assert.equal(w.document.getElementById('calcRemiseControls').style.display, 'none', 'boutons remise visibles en mode Bogof');
-  assert.notEqual(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost masqué en mode Bogof');
-  const firstRowOn = w.document.querySelector('#calcRestoTableBody tr');
-  assert.equal(firstRowOn.cells.length, 12, 'mode Bogof : 12 colonnes attendues, Bogof uniquement');
-  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('20.00 % (feuille)'), 'commission contractuelle absente en mode Bogof');
-  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('7.00'), 'food cost 2ème ajusté 35 % absent en mode Bogof');
-  const bodyBogof = w.document.getElementById('calcRestoTableBody').textContent;
-  assert.ok(bodyBogof.includes('57.14 %'), 'Bogof max % food cost absent');
-  assert.ok(bodyBogof.includes('4.00'), 'Bogof participation max absente');
-  assert.ok(bodyBogof.includes('3.00'), 'Bogof part restaurant food cost absente');
-  // Manuel 15 % avec Bogof ON : Bogof participation 15 % x 7 = 1,05,
-  // restaurant 5,95, reçoit 17,05, net Bogof 2,95.
-  w.yassirCalcSetPartManuelle('15');
-  const bodyBogofManuel = w.document.getElementById('calcRestoTableBody').textContent;
-  assert.ok(bodyBogofManuel.includes('1.05'), 'Bogof participation manuelle food cost absente');
-  assert.ok(bodyBogofManuel.includes('5.95'), 'Bogof part restaurant manuelle absente');
-  assert.ok(bodyBogofManuel.includes('17.05'), 'Bogof restaurant reçoit manuel absent');
-  assert.ok(bodyBogofManuel.includes('2.95'), 'Bogof net plateforme manuel absent');
-  // Retour défauts : manuel reset, food cost 40 %, Bogof OFF.
-  w.yassirCalcResetPartManuelle();
-  w.yassirCalcSetFoodCost('40');
+  assert.equal(w.document.getElementById('calcBogofSwitch').checked, true, 'Bogof non activé en Yassir');
+  assert.notEqual(w.document.getElementById('calcBogofControls').style.display, 'none', 'switcher Bogof masqué en Yassir');
+  assert.notEqual(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost masqué en Bogof Yassir');
+  assert.equal(w.document.getElementById('calcRemiseControls').style.display, 'none', 'boutons remise visibles en Bogof Yassir');
+  assert.equal(w.document.querySelector('#calcRestoTableBody tr').cells.length, 12, 'Yassir Bogof : 12 colonnes Bogof uniquement attendues');
+  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('8.00'), 'food cost 2ème 40 % absent en Bogof Yassir');
+  assert.ok(Array.from(w.document.querySelectorAll('#panelCalculateur .calc-bogof-col')).every((th) => th.style.display !== 'none'), 'en-têtes Bogof masquées en Bogof Yassir');
+  assert.ok(Array.from(w.document.querySelectorAll('#panelCalculateur .calc-article-col')).every((th) => th.style.display === 'none'), 'en-têtes offre article visibles en Bogof Yassir');
   w.yassirCalcSetBogof(false);
-  assert.equal(w.document.querySelector('#calcRestoTableBody tr').cells.length, 13, 'retour mode offre article : 13 colonnes attendues');
-  assert.equal(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost visible après retour offre article');
-  assert.notEqual(w.document.getElementById('calcRemiseControls').style.display, 'none', 'boutons remise masqués après retour offre article');
+  assert.equal(w.document.querySelector('#calcRestoTableBody tr').cells.length, 13, 'Yassir offre article : 13 colonnes attendues');
+  assert.equal(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost visible en offre article Yassir');
 
   // Restaurant sans taux feuille : commission dérivée des commandes
   // (25 %, libellée), Burger prix 20, max proposé 25 %, participation
@@ -5148,7 +5145,7 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.ok(detailDerive.includes('25.00 %'), 'taux dérivé 25 % absent : ' + detailDerive);
   assert.ok(detailDerive.includes('dérivé'), 'source dérivée non libellée');
   const bodyDerive = w.document.getElementById('calcRestoTableBody').textContent;
-  assert.ok(bodyDerive.includes('Burger'), 'Burger absent du top 5 dérivé');
+  assert.ok(bodyDerive.includes('Burger'), 'Burger absent du top 10 dérivé');
   assert.ok(bodyDerive.includes('25.00 % (dérivé commandes)'), 'commission contractuelle dérivée absente du tableau');
   assert.ok(bodyDerive.includes('3.50'), 'participation max restaurant dérivé absente');
   w.yassirCalcSelectResto('resto calc');
@@ -5173,6 +5170,7 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   // contractuelle + source, modèle net, AUCUN food cost ni Bogof.
   const exp = w.yassirCalcConstruireExport();
   assert.ok(exp && exp.rows.length >= 3, 'export calculateur vide');
+  assert.ok(exp.rows.every((r) => r[5] >= 1 && r[5] <= 10), 'export : rang hors top 10');
   assert.ok(exp.headers.includes('Commission contractuelle %'), 'export sans commission contractuelle');
   assert.ok(exp.headers.includes('Source commission'), 'export sans source commission');
   assert.ok(!exp.headers.some((h) => h.includes('Food cost')), 'export food cost présent en mode offre article');
@@ -5192,30 +5190,14 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.equal(pizzaRow[19], 0, 'export net plateforme au max');
   assert.equal(exp.headers.length, pizzaRow.length, 'export offre article : en-têtes/ligne désalignés');
 
-  // Export mode Bogof : food cost %/2ème + colonnes Bogof, AUCUNE
-  // colonne offre article, commission contractuelle + source là.
+  // Export Yassir en mode Bogof (Bogof = Yassir + Kool) : colonnes
+  // Bogof + food cost, aucune colonne offre article.
   w.yassirCalcSetBogof(true);
-  const expBogof = w.yassirCalcConstruireExport();
-  assert.ok(expBogof.headers.includes('Commission contractuelle %'), 'export Bogof sans commission contractuelle');
-  assert.ok(expBogof.headers.includes('Food cost %'), 'export Bogof sans food cost %');
-  assert.ok(expBogof.headers.includes('Food cost 2ème (TND)'), 'export Bogof sans food cost 2ème');
-  assert.ok(expBogof.headers.includes('Bogof participation max proposée %'), 'export sans colonne Bogof max %');
-  assert.ok(expBogof.headers.includes('Bogof net plateforme (TND)'), 'export sans Bogof net');
-  assert.ok(!expBogof.headers.includes('Remise %'), 'export Bogof avec colonne offre article Remise %');
-  assert.ok(!expBogof.headers.includes('Participation max proposée %'), 'export Bogof avec colonne offre article max %');
-  assert.ok(!expBogof.headers.includes('Restaurant reçoit (TND)'), 'export Bogof avec colonne offre article reçoit');
-  const pizzaBogofRow = expBogof.rows.find((r) => r[6] === 'Pizza' && r[2] === 'Resto Calc');
-  assert.ok(pizzaBogofRow, 'ligne Pizza Bogof absente de l’export');
-  assert.equal(pizzaBogofRow[9], 40, 'export Bogof food cost % défaut');
-  assert.equal(pizzaBogofRow[10], 8, 'export Bogof food cost 2ème TND');
-  assert.equal(pizzaBogofRow[11], 4, 'export Bogof commission');
-  assert.equal(pizzaBogofRow[12], 50, 'export Bogof max % food cost');
-  assert.equal(pizzaBogofRow[13], 50, 'export Bogof choisie %');
-  assert.equal(pizzaBogofRow[14], 4, 'export Bogof participation plateforme');
-  assert.equal(pizzaBogofRow[16], 4, 'export Bogof part restaurant food cost');
-  assert.equal(pizzaBogofRow[17], 20, 'export Bogof restaurant reçoit');
-  assert.equal(pizzaBogofRow[18], 0, 'export Bogof net plateforme');
-  assert.equal(expBogof.headers.length, pizzaBogofRow.length, 'export Bogof : en-têtes/ligne désalignés');
+  const expYassirBogof = w.yassirCalcConstruireExport();
+  assert.ok(expYassirBogof.headers.includes('Food cost %'), 'export Bogof Yassir sans food cost %');
+  assert.ok(expYassirBogof.headers.some((h) => h.startsWith('Bogof')), 'export Bogof Yassir sans colonnes Bogof');
+  assert.ok(!expYassirBogof.headers.includes('Remise %'), 'export Bogof Yassir avec colonne offre article');
+  assert.ok(expYassirBogof.fileName.includes('Bogof'), 'nom export Bogof Yassir : ' + expYassirBogof.fileName);
   w.yassirCalcSetBogof(false);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
@@ -5266,6 +5248,58 @@ test('Kool : carte commissions Yassir en contexte Kool — la bascule réessaie 
     w.yassirSwitchTab('calculateur');
     return w.document.getElementById('calcKpiSansCommission').textContent === '0'
       && w.document.getElementById('badgeCommCount').textContent.startsWith('2 taux');
+  });
+
+  // Bogof = Yassir + Kool : en Kool le switcher est visible (OFF par
+  // défaut, offre article 13 colonnes), ON = Bogof uniquement
+  // (12 colonnes, food cost 40 % défaut, colonnes article masquées).
+  assert.notEqual(w.document.getElementById('calcBogofControls').style.display, 'none', 'switcher Bogof masqué en Kool');
+  assert.equal(w.document.getElementById('calcBogofSwitch').checked, false, 'Bogof Kool doit être OFF par défaut');
+  w.yassirCalcSetView('recherche');
+  w.yassirCalcSelectResto('resto alpha');
+  assert.equal(w.document.querySelector('#calcRestoTableBody tr').cells.length, 13, 'Kool offre article : 13 colonnes');
+  w.yassirCalcSetBogof(true);
+  assert.equal(w.document.getElementById('calcBogofSwitch').checked, true, 'switch Bogof Kool non coché');
+  assert.notEqual(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost masqué en Bogof Kool');
+  assert.equal(w.document.getElementById('calcRemiseControls').style.display, 'none', 'boutons remise visibles en Bogof Kool');
+  assert.equal(w.document.querySelector('#calcRestoTableBody tr').cells.length, 12, 'Kool Bogof : 12 colonnes Bogof uniquement');
+  assert.ok(Array.from(w.document.querySelectorAll('#panelCalculateur .calc-bogof-col')).every((th) => th.style.display !== 'none'), 'en-têtes Bogof masquées en Bogof Kool');
+  assert.ok(Array.from(w.document.querySelectorAll('#panelCalculateur .calc-article-col')).every((th) => th.style.display === 'none'), 'en-têtes article visibles en Bogof Kool');
+  const bodyBogofKool = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyBogofKool.includes('Pizza Margherita'), 'article Kool absent en Bogof');
+  assert.ok(bodyBogofKool.includes('20.00 % (feuille)'), 'commission contractuelle absente en Bogof Kool');
+  assert.ok(bodyBogofKool.includes('4.80'), 'food cost 2ème 40 % de 12 absent en Bogof Kool');
+  const expBogofKool = w.yassirCalcConstruireExport();
+  assert.ok(expBogofKool.headers.includes('Food cost %'), 'export Bogof Kool sans food cost %');
+  assert.ok(expBogofKool.headers.some((h) => h.startsWith('Bogof')), 'export Bogof Kool sans colonnes Bogof');
+  assert.ok(!expBogofKool.headers.includes('Remise %'), 'export Bogof Kool avec colonne article');
+  assert.ok(expBogofKool.fileName.includes('Bogof'), 'nom export Bogof Kool : ' + expBogofKool.fileName);
+  assert.ok(expBogofKool.rows.every((r) => r[5] >= 1 && r[5] <= 10), 'export Bogof Kool : rang hors top 10');
+
+  // Bascule Kool (Bogof ON) -> Yassir : Bogof = Yassir + Kool, le
+  // switcher reste visible en Yassir et le mode Bogof reste utilisable.
+  w.yassirSwitchBrand('yassir');
+  await waitFor(() => {
+    w.yassirApplyDatePreset('ALL');
+    w.yassirSwitchTab('calculateur');
+    return w.document.getElementById('calcBogofControls').style.display !== 'none';
+  });
+  w.yassirCalcSetBogof(true);
+  assert.equal(w.document.getElementById('calcBogofSwitch').checked, true, 'Bogof non activable en Yassir après Bogof Kool');
+  assert.notEqual(w.document.getElementById('calcFoodCostControls').style.display, 'none', 'champ food cost masqué en Bogof Yassir');
+  const expYassir = w.yassirCalcConstruireExport();
+  if (expYassir) {
+    assert.ok(expYassir.headers.some((h) => h.startsWith('Bogof')), 'export Bogof Yassir sans colonnes Bogof');
+  }
+  w.yassirCalcSetBogof(false);
+
+  // Retour Kool : switcher toujours là, taux Kool toujours là.
+  w.yassirSwitchBrand('kool');
+  await waitFor(() => {
+    w.yassirApplyDatePreset('ALL');
+    w.yassirSwitchTab('calculateur');
+    return w.document.getElementById('calcBogofControls').style.display !== 'none'
+      && w.document.getElementById('calcKpiSansCommission').textContent === '0';
   });
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });

@@ -1260,7 +1260,7 @@
         </div>
 
         <!-- ======================================================================
-             VUE CALCULATEUR PARTICIPATION : TOP 5 BEST SELLERS PAR RESTAURANT,
+             VUE CALCULATEUR PARTICIPATION : TOP 10 BEST SELLERS PAR RESTAURANT,
              PARTICIPATION MAX PLATEFORME (OFFRE ARTICLE + BOGOF) SANS PERDRE.
              PÉRIODE ET PÉRIMÈTRE AM : CEUX DU SITE (FILTRES GLOBAUX).
              ====================================================================== -->
@@ -1269,10 +1269,10 @@
             <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
               <div>
                 <h3 class="text-sm font-extrabold text-[#1A1A2E]">
-                  <i class="fa-solid fa-calculator text-[#FF2A6D] mr-1.5"></i> Calculateur participation — Top 5 best sellers
+                  <i class="fa-solid fa-calculator text-[#FF2A6D] mr-1.5"></i> Calculateur participation — Top 10 best sellers
                 </h3>
                 <p id="calcPeriodLabel" class="text-xs text-slate-500">Marque : Yassir • Période : toute la période</p>
-                <p class="text-[11px] text-slate-400 mt-0.5">Pour chaque restaurant, les 5 articles les plus vendus sur la période, au prix propre (sans offre), avec la commission contractuelle. Mode offre article (défaut) : participation en % du prix NET après remise, le max proposé % = taux de commission contractuel (au max, net plateforme = 0) et vous pouvez saisir votre participation % manuelle — au-delà du max, le net plateforme devient négatif (rouge). Restaurant reçoit = prix net × (1 − commission % + participation %). Mode Bogof (switch, Bogof uniquement) : food cost du 2ème article offert (défaut 40 % du prix propre, ajustable manuellement), participation à ce food cost, max % = commission Bogof ÷ food cost. Le food cost ne concerne que le Bogof. Commission : taux feuille Commissions, sinon taux effectif dérivé des commandes de la période (CA ÷ chiffre d'affaire restaurant). Prix propre ou commission inconnu : « — », rien n'est calculé.</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Pour chaque restaurant, les 10 articles les plus vendus sur la période, au prix propre (sans offre), avec la commission contractuelle. Mode offre article (défaut) : participation en % du prix NET après remise, le max proposé % = taux de commission contractuel (au max, net plateforme = 0) et vous pouvez saisir votre participation % manuelle — au-delà du max, le net plateforme devient négatif (rouge). Restaurant reçoit = prix net × (1 − commission % + participation %). Mode Bogof (Kool uniquement, switch, Bogof uniquement) : food cost du 2ème article offert (défaut 40 % du prix propre, ajustable manuellement), participation à ce food cost, max % = commission Bogof ÷ food cost. Le food cost ne concerne que le Bogof. Commission : taux feuille Commissions, sinon taux effectif dérivé des commandes de la période (CA ÷ chiffre d'affaire restaurant). Prix propre ou commission inconnu : « — », rien n'est calculé.</p>
               </div>
               <button type="button" onclick="window.yassirCalcExportExcel()" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#00BFA5] text-white shadow-sm hover:bg-[#00897B] transition cursor-pointer">
                 <i class="fa-solid fa-file-excel mr-1"></i>Exporter Excel
@@ -1315,7 +1315,7 @@
               <span class="text-[11px] text-slate-400">Vide = max proposé par article. Valeur saisie = appliquée à tous les restaurants (offre article : % du prix net, plafonné à la remise ; Bogof : % du food cost du 2ème, plafonné au food cost).</span>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <div id="calcBogofControls" class="flex flex-wrap items-center gap-2">
               <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F3EBFF] border border-purple-200 cursor-pointer">
                 <input id="calcBogofSwitch" type="checkbox" onchange="window.yassirCalcSetBogof(this.checked)" class="w-4 h-4 accent-[#FF2A6D] cursor-pointer" />
                 <span class="text-xs font-bold text-[#6C2BD9]">Bogof uniquement</span>
@@ -1339,12 +1339,12 @@
               <div class="bg-white rounded-xl p-3.5 border border-purple-100">
                 <p class="text-[10px] font-bold uppercase text-slate-400">Articles calculables</p>
                 <p id="calcKpiCalculables" class="text-xl font-extrabold text-[#00897B] mt-0.5">0</p>
-                <p class="text-[11px] text-slate-500">top 5 avec prix + commission</p>
+                <p class="text-[11px] text-slate-500">top 10 avec prix + commission</p>
               </div>
               <div class="bg-white rounded-xl p-3.5 border border-purple-100">
                 <p class="text-[10px] font-bold uppercase text-slate-400">Articles sans prix</p>
                 <p id="calcKpiSansPrix" class="text-xl font-extrabold text-[#FF2A6D] mt-0.5">0</p>
-                <p class="text-[11px] text-slate-500">top 5 sans prix propre connu</p>
+                <p class="text-[11px] text-slate-500">top 10 sans prix propre connu</p>
               </div>
               <div class="bg-white rounded-xl p-3.5 border border-purple-100">
                 <p class="text-[10px] font-bold uppercase text-slate-400">Sans commission</p>
@@ -1369,7 +1369,7 @@
                   <thead class="bg-[#6C2BD9] text-white font-bold uppercase">
                     <tr>
                       <th class="px-3 py-3 text-left bg-[#5521B5]">#</th>
-                      <th class="px-3 py-3 text-left">Article (Top 5)</th>
+                      <th class="px-3 py-3 text-left">Article (Top 10)</th>
                       <th class="px-3 py-3 text-right">Qté vendue</th>
                       <th class="px-3 py-3 text-right">Prix propre (TND)</th>
                       <th class="px-3 py-3 text-right">Commission contractuelle (%)</th>
@@ -1407,7 +1407,7 @@
                   <thead class="bg-[#6C2BD9] text-white font-bold uppercase sticky top-0 z-10">
                     <tr>
                       <th class="px-3 py-3 text-left bg-[#5521B5]">#</th>
-                      <th class="px-3 py-3 text-left">Article (Top 5)</th>
+                      <th class="px-3 py-3 text-left">Article (Top 10)</th>
                       <th class="px-3 py-3 text-right">Qté vendue</th>
                       <th class="px-3 py-3 text-right">Prix propre (TND)</th>
                       <th class="px-3 py-3 text-right">Commission contractuelle (%)</th>
