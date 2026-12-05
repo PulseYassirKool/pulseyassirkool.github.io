@@ -1272,7 +1272,7 @@
                   <i class="fa-solid fa-calculator text-[#FF2A6D] mr-1.5"></i> Calculateur participation — Top 5 best sellers
                 </h3>
                 <p id="calcPeriodLabel" class="text-xs text-slate-500">Marque : Yassir • Période : toute la période</p>
-                <p class="text-[11px] text-slate-400 mt-0.5">Pour chaque restaurant, les 5 articles les plus vendus sur la période, au prix propre (sans offre), avec la commission réelle et le food cost (défaut 40 % du prix propre, ajustable). Participation en % du prix NET après remise : le max proposé % = taux de commission réel (au max, net plateforme = 0) et vous pouvez saisir votre participation % manuelle — au-delà du max, le net plateforme devient négatif (rouge). Restaurant reçoit = prix net × (1 − commission % + participation %). Bogof (switch) : participation au food cost du 2ème article offert, max % = commission Bogof ÷ food cost. Commission : taux feuille Commissions, sinon taux effectif dérivé des commandes de la période (CA ÷ chiffre d'affaire restaurant). Prix propre ou commission inconnu : « — », rien n'est calculé.</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Pour chaque restaurant, les 5 articles les plus vendus sur la période, au prix propre (sans offre), avec la commission contractuelle. Mode offre article (défaut) : participation en % du prix NET après remise, le max proposé % = taux de commission contractuel (au max, net plateforme = 0) et vous pouvez saisir votre participation % manuelle — au-delà du max, le net plateforme devient négatif (rouge). Restaurant reçoit = prix net × (1 − commission % + participation %). Mode Bogof (switch, Bogof uniquement) : food cost du 2ème article offert (défaut 40 % du prix propre, ajustable manuellement), participation à ce food cost, max % = commission Bogof ÷ food cost. Le food cost ne concerne que le Bogof. Commission : taux feuille Commissions, sinon taux effectif dérivé des commandes de la période (CA ÷ chiffre d'affaire restaurant). Prix propre ou commission inconnu : « — », rien n'est calculé.</p>
               </div>
               <button type="button" onclick="window.yassirCalcExportExcel()" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#00BFA5] text-white shadow-sm hover:bg-[#00897B] transition cursor-pointer">
                 <i class="fa-solid fa-file-excel mr-1"></i>Exporter Excel
@@ -1290,7 +1290,7 @@
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <div id="calcRemiseControls" class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-bold text-[#1A1A2E]">Remise article :</span>
               <div id="calcPctButtons" class="flex flex-wrap items-center gap-1.5">
                 <button type="button" data-pct="10" onclick="window.yassirCalcSetRemise(10)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 hover:bg-[#F3EBFF] transition cursor-pointer">-10 %</button>
@@ -1312,20 +1312,22 @@
                 <span class="text-xs font-bold text-slate-500">%</span>
                 <button type="button" onclick="window.yassirCalcResetPartManuelle()" class="px-3 py-1.5 rounded-full text-xs font-bold bg-[#F3EBFF] text-[#6C2BD9] hover:bg-purple-200 transition cursor-pointer">Revenir au max proposé</button>
               </div>
-              <span class="text-[11px] text-slate-400">Vide = max proposé par article. Valeur saisie = appliquée à tous les restaurants (% du prix net, montant plafonné à la remise ; Bogof : % du food cost, plafonné au food cost).</span>
+              <span class="text-[11px] text-slate-400">Vide = max proposé par article. Valeur saisie = appliquée à tous les restaurants (offre article : % du prix net, plafonné à la remise ; Bogof : % du food cost du 2ème, plafonné au food cost).</span>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-bold text-[#1A1A2E]">Food cost :</span>
-              <div class="inline-flex items-center gap-1.5">
-                <input id="calcFoodCostInput" type="number" min="0" max="100" step="0.5" inputmode="decimal" value="40" oninput="window.yassirCalcSetFoodCost(this.value)" class="w-28 px-3 py-1.5 text-xs font-bold bg-white border border-purple-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#FF2A6D]" />
-                <span class="text-xs font-bold text-slate-500">% du prix propre</span>
-              </div>
               <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F3EBFF] border border-purple-200 cursor-pointer">
                 <input id="calcBogofSwitch" type="checkbox" onchange="window.yassirCalcSetBogof(this.checked)" class="w-4 h-4 accent-[#FF2A6D] cursor-pointer" />
-                <span class="text-xs font-bold text-[#6C2BD9]">Bogof</span>
+                <span class="text-xs font-bold text-[#6C2BD9]">Bogof uniquement</span>
               </label>
-              <span class="text-[11px] text-slate-400">Food cost par défaut 40 % (modifiable). Bogof désactivé par défaut : activez le switch pour participer au food cost du 2ème article offert.</span>
+              <span id="calcFoodCostControls" class="inline-flex flex-wrap items-center gap-2" style="display:none;">
+                <span class="text-xs font-bold text-[#1A1A2E]">Food cost 2ème article :</span>
+                <span class="inline-flex items-center gap-1.5">
+                  <input id="calcFoodCostInput" type="number" min="0" max="100" step="0.5" inputmode="decimal" value="40" oninput="window.yassirCalcSetFoodCost(this.value)" class="w-28 px-3 py-1.5 text-xs font-bold bg-white border border-purple-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#FF2A6D]" />
+                  <span class="text-xs font-bold text-slate-500">% du prix propre (défaut 40 %, modifiable)</span>
+                </span>
+              </span>
+              <span class="text-[11px] text-slate-400">Switch OFF : offre article uniquement. Switch ON : Bogof uniquement, participation au food cost du 2ème article offert.</span>
             </div>
 
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1370,17 +1372,18 @@
                       <th class="px-3 py-3 text-left">Article (Top 5)</th>
                       <th class="px-3 py-3 text-right">Qté vendue</th>
                       <th class="px-3 py-3 text-right">Prix propre (TND)</th>
-                      <th class="px-3 py-3 text-right">Commission réelle (%)</th>
-                      <th class="px-3 py-3 text-right">Food cost (TND)</th>
-                      <th id="calcThRemise" class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Remise -30 % (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Commission (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Participation plateforme (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part restaurant (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Restaurant reçoit (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Net plateforme (TND)</th>
+                      <th class="px-3 py-3 text-right">Commission contractuelle (%)</th>
+                      <th id="calcThRemise" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Remise -30 % (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Commission (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Participation plateforme (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part restaurant (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Restaurant reçoit (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Net plateforme (TND)</th>
+                      <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Food cost 2ème (TND)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof part. max (%)</th>
+                      <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Part. choisie (%)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof participation plateforme (TND)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof part restaurant (TND)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof restaurant reçoit (TND)</th>
@@ -1407,17 +1410,18 @@
                       <th class="px-3 py-3 text-left">Article (Top 5)</th>
                       <th class="px-3 py-3 text-right">Qté vendue</th>
                       <th class="px-3 py-3 text-right">Prix propre (TND)</th>
-                      <th class="px-3 py-3 text-right">Commission réelle (%)</th>
-                      <th class="px-3 py-3 text-right">Food cost (TND)</th>
-                      <th id="calcThRemiseTous" class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Remise -30 % (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Commission (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Participation plateforme (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part restaurant (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Restaurant reçoit (TND)</th>
-                      <th class="px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Net plateforme (TND)</th>
+                      <th class="px-3 py-3 text-right">Commission contractuelle (%)</th>
+                      <th id="calcThRemiseTous" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Remise -30 % (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Commission (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Participation plateforme (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part restaurant (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Restaurant reçoit (TND)</th>
+                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Net plateforme (TND)</th>
+                      <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Food cost 2ème (TND)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof part. max (%)</th>
+                      <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Part. choisie (%)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof participation plateforme (TND)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof part restaurant (TND)</th>
                       <th class="calc-bogof-col px-3 py-3 text-right bg-[#5521B5] text-[#FFD100] border-b-2 border-[#FFD100]" style="display:none;">Bogof restaurant reçoit (TND)</th>
