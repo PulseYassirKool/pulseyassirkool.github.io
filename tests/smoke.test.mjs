@@ -4724,82 +4724,153 @@ test('Calculateur : prix propre (mode, sinon médiane, inconnu = null)', () => {
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
-test('Calculateur : participation article + Bogof (base nette, plafond remise, manquants = null)', () => {
+test('Calculateur : participation NETTE + food cost + Bogof food cost (plafonds, manquants = null)', () => {
   const w = boot();
   const calc = w.yassirCalcParticipation;
+  const foodCost = w.yassirCalcFoodCost;
   assert.ok(typeof calc === 'function', 'yassirCalcParticipation non exposé');
-  // Prix 20, commission 20 %, remise -30 % : remise 6, commission sur le
-  // NET (20 % x 14 = 2,80), participation max 2,80, restaurant 3,20,
-  // restaurant reçoit le prix net 14, plateforme net 0.
+  assert.ok(typeof foodCost === 'function', 'yassirCalcFoodCost non exposé');
+  // Food cost : défaut 40 % du prix propre, ajustable, prix inconnu = null.
+  assert.equal(foodCost(20), 8, 'food cost défaut 40 %');
+  assert.equal(foodCost(20, 35), 7, 'food cost ajustable 35 %');
+  assert.equal(foodCost(20, 0), 0, 'food cost 0 %');
+  assert.equal(foodCost(null, 40), null, 'food cost prix inconnu = null');
+  assert.equal(foodCost(20, 'abc'), 8, 'food cost invalide = défaut 40 %');
+
+  // Prix 20, commission réelle 20 %, remise -30 % : prix net 14,
+  // remise 6, commission 20 % x 14 = 2,80. Participation NETTE : max
+  // proposé = taux commission (20 %), participation 20 % x 14 = 2,80,
+  // restaurant 3,20, reçoit le prix net 14, plateforme net 0.
   const c = calc(20, 20, 30);
+  assert.equal(c.prixNet, 14, 'prix net après remise');
   assert.equal(c.montantRemise, 6);
   assert.equal(c.commission, 2.8, 'commission sur prix net après remise');
-  assert.equal(c.partPlateforme, 2.8, 'participation max = commission');
+  assert.equal(c.foodCostPct, 40, 'food cost % défaut');
+  assert.equal(c.foodCost, 8, 'food cost 40 % x 20');
+  assert.equal(c.participationMaxPct, 20, 'max proposé % = taux commission réel');
+  assert.equal(c.participationPct, 20, 'choix = max par défaut');
+  assert.equal(c.partPlateforme, 2.8, 'participation max = commission (base nette)');
   assert.equal(c.partRestaurant, 3.2);
-  assert.equal(c.restoRecoit, 14, 'restaurant reçoit le prix net');
-  assert.equal(c.plateformeNet, 0, 'plateforme ne perd pas');
-  // Bogof : commission sur l'article payé au prix plein (20 % x 20 = 4).
-  assert.equal(c.bogof.commission, 4);
+  assert.equal(c.partRestaurantPct, 22.86, 'part restaurant % du prix net');
+  assert.equal(c.restoRecoit, 14, 'restaurant reçoit le prix net au max');
+  assert.equal(c.plateformeNet, 0, 'plateforme ne perd pas au max');
+  // Bogof food cost : commission sur prix plein 4, food cost 8,
+  // max proposé 4/8 = 50 %, participation 4, restaurant 4 (reste du
+  // food cost), reçoit 20, net 0.
+  assert.equal(c.bogof.commission, 4, 'Bogof commission prix plein');
+  assert.equal(c.bogof.foodCost, 8, 'Bogof food cost 2ème article');
+  assert.equal(c.bogof.participationMaxPct, 50, 'Bogof max % = commission / food cost');
+  assert.equal(c.bogof.participationPct, 50, 'Bogof choix = max par défaut');
   assert.equal(c.bogof.partPlateforme, 4, 'Bogof participation max');
-  assert.equal(c.bogof.partRestaurant, 16, 'Bogof part restaurant = prix - participation');
-  assert.equal(c.bogof.restoRecoit, 20);
-  assert.equal(c.bogof.plateformeNet, 0);
-  // Plafond : taux 30 %, remise -10 % : commission 5,40 > remise 2,
-  // la plateforme finance toute la remise et garde un net positif.
+  assert.equal(c.bogof.partRestaurant, 4, 'Bogof part restaurant = food cost - participation');
+  assert.equal(c.bogof.partRestaurantPct, 50, 'Bogof part restaurant % du food cost');
+  assert.equal(c.bogof.restoRecoit, 20, 'Bogof restaurant reçoit');
+  assert.equal(c.bogof.plateformeNet, 0, 'Bogof net plateforme au max');
+
+  // Exemple proprio papadam : prix 11,60, remise -20 %, net 9,28,
+  // commission 21,99 %, participation choisie 10 % (base NETTE) :
+  // participation 0,93, restaurant reçoit 9,28 x (1 - 21,99 % + 10 %)
+  // = 8,1664 (affiché 8,17), net plateforme 1,11, part restaurant 1,39.
+  const papadam = calc(11.60, 21.99, 20, 10);
+  assert.equal(papadam.prixNet, 9.28, 'papadam prix net');
+  assert.equal(papadam.montantRemise, 2.32, 'papadam remise');
+  assert.equal(papadam.commission, 2.04, 'papadam commission');
+  assert.equal(papadam.participationMaxPct, 21.99, 'papadam max proposé = commission réelle');
+  assert.equal(papadam.participationPct, 10, 'papadam participation choisie');
+  assert.equal(papadam.partPlateforme, 0.93, 'papadam participation 10 % du NET');
+  assert.equal(papadam.partRestaurant, 1.39, 'papadam part restaurant');
+  assert.equal(papadam.restoRecoit, 8.17, 'papadam restaurant reçoit 8,1664 arrondi');
+  assert.equal(papadam.plateformeNet, 1.11, 'papadam net plateforme');
+  assert.equal(papadam.foodCost, 4.64, 'papadam food cost 40 %');
+  // Bogof papadam : commission 2,55, food cost 4,64, max 54,98 %,
+  // choix 10 % -> participation 0,46, restaurant 4,18, net 2,09,
+  // reçoit 9,51.
+  assert.equal(papadam.bogof.commission, 2.55, 'papadam Bogof commission');
+  assert.equal(papadam.bogof.participationMaxPct, 54.98, 'papadam Bogof max %');
+  assert.equal(papadam.bogof.partPlateforme, 0.46, 'papadam Bogof participation 10 % du food cost');
+  assert.equal(papadam.bogof.partRestaurant, 4.18, 'papadam Bogof part restaurant');
+  assert.equal(papadam.bogof.plateformeNet, 2.09, 'papadam Bogof net plateforme');
+  assert.equal(papadam.bogof.restoRecoit, 9.51, 'papadam Bogof restaurant reçoit');
+
+  // Route 66 : prix 13, taux 23,8 %, remise -30 %, net 9,10.
+  // Max proposé 23,80 % (base nette), participation 2,17, net 0.
+  const r66 = calc(13, 23.8, 30);
+  assert.equal(r66.prixNet, 9.1, 'Route 66 prix net');
+  assert.equal(r66.participationMaxPct, 23.8, 'Route 66 max proposé % = commission réelle');
+  assert.equal(r66.partPlateforme, 2.17, 'Route 66 participation max TND');
+  assert.equal(r66.restoRecoit, 9.1, 'Route 66 reçoit prix net au max');
+  assert.equal(r66.plateformeNet, 0, 'Route 66 net 0 au max');
+  assert.equal(r66.foodCost, 5.2, 'Route 66 food cost 40 %');
+  assert.equal(r66.bogof.participationMaxPct, 59.5, 'Route 66 Bogof max % = 23,8 / 40');
+  assert.equal(r66.bogof.partPlateforme, 3.09, 'Route 66 Bogof participation max');
+  assert.equal(r66.bogof.partRestaurant, 2.11, 'Route 66 Bogof part restaurant food cost');
+  assert.equal(r66.bogof.restoRecoit, 13, 'Route 66 Bogof reçoit prix plein au max');
+  // Manuel 15 % (base nette) : participation 1,37, restaurant 2,53,
+  // reçoit 8,30, net +0,80 ; Bogof 15 % du food cost = 0,78.
+  const m15 = calc(13, 23.8, 30, 15);
+  assert.equal(m15.participationPct, 15, 'choix manuel 15 %');
+  assert.equal(m15.partPlateforme, 1.37, 'manuel 15 % du net plateforme TND');
+  assert.equal(m15.partRestaurant, 2.53, 'manuel 15 % restaurant TND');
+  assert.equal(m15.restoRecoit, 8.3, 'manuel 15 % restaurant reçoit');
+  assert.equal(m15.plateformeNet, 0.8, 'manuel 15 % net plateforme');
+  assert.equal(m15.bogof.participationPct, 15, 'Bogof choix manuel %');
+  assert.equal(m15.bogof.partPlateforme, 0.78, 'Bogof manuel 15 % du food cost');
+  assert.equal(m15.bogof.partRestaurant, 4.42, 'Bogof manuel 15 % restaurant');
+  assert.equal(m15.bogof.plateformeNet, 2.31, 'Bogof manuel 15 % net');
+  assert.equal(m15.bogof.restoRecoit, 10.69, 'Bogof manuel 15 % reçoit');
+  // Manuel 10 % : participation 0,91, restaurant 2,99, net +1,26.
+  const m10 = calc(13, 23.8, 30, 10);
+  assert.equal(m10.partPlateforme, 0.91, 'manuel 10 % du net plateforme');
+  assert.equal(m10.partRestaurant, 2.99, 'manuel 10 % restaurant');
+  assert.equal(m10.restoRecoit, 7.84, 'manuel 10 % reçoit');
+  assert.equal(m10.plateformeNet, 1.26, 'manuel 10 % net');
+  // Au-delà du max (30 % > 23,8 %) : autorisé, net négatif honnête.
+  const m30 = calc(13, 23.8, 30, 30);
+  assert.equal(m30.partPlateforme, 2.73, 'manuel 30 % du net plateforme');
+  assert.equal(m30.plateformeNet, -0.56, 'net négatif si choix > max');
+  // Plafond remise : manuel 50 % du net 9,10 = 4,55 > remise 3,90,
+  // effectif plafonné à 42,86 % (3,90 / 9,10), restaurant 0.
+  const mCap = calc(13, 23.8, 30, 50);
+  assert.equal(mCap.participationDemandeePct, 50, 'demande conservée');
+  assert.equal(mCap.participationPct, 42.86, 'effectif plafonné au montant remise');
+  assert.equal(mCap.partPlateforme, 3.9, 'plateforme finance toute la remise');
+  assert.equal(mCap.partRestaurant, 0, 'part restaurant jamais négative');
+  assert.equal(mCap.plateformeNet, -1.73, 'net plafond remise');
+  // Plafond max proposé : taux 30 %, remise -10 %, net 18,
+  // commission 5,40 > remise 2 : participation plafonnée à 2,
+  // % effectif 11,11 %, net positif 3,40.
   const cap = calc(20, 30, 10);
-  assert.equal(cap.montantRemise, 2);
-  assert.equal(cap.commission, 5.4);
+  assert.equal(cap.participationMaxPct, 30, 'max proposé = commission réelle même si > plafond remise');
+  assert.equal(cap.participationPct, 11.11, 'choix effectif plafonné remise / net');
   assert.equal(cap.partPlateforme, 2, 'participation plafonnée à la remise');
   assert.equal(cap.partRestaurant, 0);
   assert.equal(cap.plateformeNet, 3.4);
-  // Données manquantes : rien n'est calculé (null, jamais 0).
+  assert.equal(cap.restoRecoit, 14.6, 'reçoit net - commission + participation plafonnée');
+  // Food cost ajustable : 30 % -> food cost 3,90, Bogof max 79,23 %,
+  // manuel 15 % du food cost = 0,59.
+  const fc30 = calc(13, 23.8, 30, 15, 30);
+  assert.equal(fc30.foodCostPct, 30, 'food cost % ajusté');
+  assert.equal(fc30.foodCost, 3.9, 'food cost 30 % x 13');
+  assert.equal(fc30.bogof.participationMaxPct, 79.33, 'Bogof max % food cost 30 % = 23,8 / 30');
+  assert.equal(fc30.bogof.partPlateforme, 0.59, 'Bogof manuel 15 % food cost 30 %');
+  assert.equal(fc30.bogof.partRestaurant, 3.31, 'Bogof restaurant food cost 30 %');
+  // Plafond Bogof : manuel 100 % = tout le food cost, restaurant 0.
+  const bogofCap = calc(13, 23.8, 30, 100);
+  assert.equal(bogofCap.bogof.participationPct, 100, 'Bogof choix 100 %');
+  assert.equal(bogofCap.bogof.partPlateforme, 5.2, 'Bogof plafonné au food cost');
+  assert.equal(bogofCap.bogof.partRestaurant, 0, 'Bogof restaurant 0 au plafond');
+  assert.equal(bogofCap.bogof.plateformeNet, -2.11, 'Bogof net plafond food cost');
+  // Food cost 0 % : max Bogof indéfini (null), participation nulle.
+  const fc0 = calc(13, 23.8, 30, 15, 0);
+  assert.equal(fc0.foodCost, 0, 'food cost 0');
+  assert.equal(fc0.bogof.participationMaxPct, null, 'Bogof max indéfini si food cost 0');
+  assert.equal(fc0.bogof.partPlateforme, 0, 'Bogof participation nulle si food cost 0');
+  assert.equal(fc0.bogof.plateformeNet, 3.09, 'Bogof net = commission si food cost 0');
+  // Données manquantes : rien n'est calculé (null, jamais 0), le
+  // manuel ne ressuscite jamais une ligne ; reset (null) = max.
   assert.equal(calc(null, 20, 30), null, 'prix inconnu');
   assert.equal(calc(20, null, 30), null, 'commission inconnue');
   assert.equal(calc(0, 20, 30), null, 'prix 0 = inconnu');
-  // Participation en % (points du prix propre) : max proposé = taux x
-  // (1 - remise), plafonné à la remise ; choix = max par défaut.
-  assert.equal(c.participationMaxPct, 14, 'max proposé % (20 % x 0,70)');
-  assert.equal(c.participationPct, 14, 'choix = max par défaut');
-  assert.equal(c.partRestaurantPct, 16, 'participation % + restaurant % = remise %');
-  assert.equal(c.bogof.participationMaxPct, 20, 'Bogof max % = taux commission');
-  assert.equal(cap.participationMaxPct, 10, 'max % plafonné à la remise');
-  // Cas réel Route 66 Menzah 6 : prix 13, taux 23,8 %, remise -30 % :
-  // max proposé 16,66 % = 2,17 TND (inchangé), Bogof max 23,8 % = 3,09.
-  const r66 = calc(13, 23.8, 30);
-  assert.equal(r66.participationMaxPct, 16.66, 'Route 66 max proposé %');
-  assert.equal(r66.partPlateforme, 2.17, 'Route 66 participation max TND inchangée');
-  assert.equal(r66.bogof.participationMaxPct, 23.8, 'Route 66 Bogof max %');
-  assert.equal(r66.bogof.partPlateforme, 3.09, 'Route 66 Bogof max TND inchangé');
-  // Choix manuel 15 % : plateforme 1,95, restaurant 1,95, reçoit 8,88,
-  // net plateforme +0,22 ; Bogof même % : 1,95 / 11,05, net +1,14.
-  const m15 = calc(13, 23.8, 30, 15);
-  assert.equal(m15.participationPct, 15, 'choix manuel 15 %');
-  assert.equal(m15.partPlateforme, 1.95, 'manuel 15 % plateforme TND');
-  assert.equal(m15.partRestaurant, 1.95, 'manuel 15 % restaurant TND');
-  assert.equal(m15.partRestaurantPct, 15);
-  assert.equal(m15.restoRecoit, 8.88, 'manuel 15 % restaurant reçoit');
-  assert.equal(m15.plateformeNet, 0.22, 'manuel 15 % net plateforme');
-  assert.equal(m15.bogof.participationPct, 15, 'Bogof choix manuel %');
-  assert.equal(m15.bogof.partPlateforme, 1.95, 'Bogof manuel 15 % plateforme');
-  assert.equal(m15.bogof.partRestaurant, 11.05, 'Bogof manuel 15 % restaurant');
-  assert.equal(m15.bogof.plateformeNet, 1.14, 'Bogof manuel 15 % net');
-  // Choix manuel 10 % : plateforme 1,30, restaurant 2,60, net +0,87.
-  const m10 = calc(13, 23.8, 30, 10);
-  assert.equal(m10.partPlateforme, 1.3, 'manuel 10 % plateforme TND');
-  assert.equal(m10.partRestaurant, 2.6, 'manuel 10 % restaurant TND');
-  assert.equal(m10.restoRecoit, 8.23, 'manuel 10 % restaurant reçoit');
-  assert.equal(m10.plateformeNet, 0.87, 'manuel 10 % net plateforme');
-  // Au-delà du max : autorisé, net négatif honnête (jamais bloqué).
-  const m20 = calc(13, 23.8, 30, 20);
-  assert.equal(m20.partPlateforme, 2.6, 'manuel 20 % plateforme TND');
-  assert.equal(m20.plateformeNet, -0.43, 'net négatif si choix > max');
-  // Plafond remise : manuel 40 % sur remise 30 % = toute la remise.
-  const mCap = calc(13, 23.8, 30, 40);
-  assert.equal(mCap.participationDemandeePct, 40, 'demande conservée');
-  assert.equal(mCap.participationPct, 30, 'effectif plafonné à la remise');
-  assert.equal(mCap.partPlateforme, 3.9, 'plateforme finance toute la remise');
-  assert.equal(mCap.partRestaurant, 0);
-  // Manuel ne ressuscite jamais une ligne manquante ; reset (null) = max.
   assert.equal(calc(null, 23.8, 30, 15), null, 'prix inconnu + manuel = null');
   assert.equal(calc(13, null, 30, 15), null, 'commission inconnue + manuel = null');
   assert.equal(calc(13, 23.8, 30, null).partPlateforme, 2.17, 'reset = max proposé');
@@ -4980,43 +5051,90 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   });
   assert.equal(w.document.getElementById('panelCalculateur').classList.contains('hidden'), false, 'panneau calculateur visible');
 
-  // Remise -30 % par défaut : Pizza prix 20, remise 6, commission 2,80,
-  // participation max 2,80, part restaurant 3,20, Bogof part restaurant 16.
+  // Remise -30 % par défaut, Bogof OFF : Pizza prix 20, commission
+  // réelle 20 % (feuille), food cost 8 (40 %), remise 6, commission
+  // 2,80, max proposé 20 % (base nette), participation 2,80,
+  // restaurant 3,20, reçoit 14. Aucune cellule Bogof (14 colonnes).
   const body30 = w.document.getElementById('calcRestoTableBody').textContent;
   assert.ok(body30.includes('Pizza'), 'Pizza absente du top 5');
   assert.ok(body30.includes('20.00'), 'prix propre Pizza 20 absent');
+  assert.ok(body30.includes('20.00 % (feuille)'), 'colonne commission réelle absente');
+  assert.ok(body30.includes('8.00'), 'food cost défaut 40 % absent');
   assert.ok(body30.includes('6.00'), 'remise -30 % absente');
   assert.ok(body30.includes('2.80'), 'participation max -30 % absente');
   assert.ok(body30.includes('3.20'), 'part restaurant -30 % absente');
-  assert.ok(body30.includes('16.00'), 'Bogof part restaurant absente');
-  // Participation en % : max proposé Pizza = 20 % x 0,70 = 14,00 %.
-  assert.ok(body30.includes('14.00 %'), 'participation max proposée % absente');
+  assert.ok(body30.includes('20.00 %'), 'participation max proposée % = commission réelle absente');
+  assert.equal(w.document.getElementById('calcBogofSwitch').checked, false, 'Bogof doit être OFF par défaut');
+  assert.equal(w.document.getElementById('calcFoodCostInput').value, '40', 'food cost défaut 40 %');
+  const bogofHeadersOff = Array.from(w.document.querySelectorAll('#panelCalculateur .calc-bogof-col'));
+  assert.ok(bogofHeadersOff.length >= 10, 'en-têtes Bogof introuvables');
+  assert.ok(bogofHeadersOff.every((th) => th.style.display === 'none'), 'en-têtes Bogof visibles alors que switch OFF');
+  const firstRowOff = w.document.querySelector('#calcRestoTableBody tr');
+  assert.equal(firstRowOff.cells.length, 14, 'colonnes Bogof présentes alors que switch OFF');
 
-  // Participation manuelle 15 % (> max 14 %) : plateforme 3,00,
-  // restaurant 3,00, net plateforme négatif -0,20 affiché, pas bloqué.
+  // Participation manuelle 15 % (base nette, sous le max 20 %) :
+  // plateforme 2,10, restaurant 3,90, reçoit 13,30, net +0,70.
   w.yassirCalcSetPartManuelle('15');
   const bodyManuel = w.document.getElementById('calcRestoTableBody').textContent;
   assert.ok(bodyManuel.includes('15.00 %'), 'participation choisie manuelle % absente');
-  assert.ok(bodyManuel.includes('3.00'), 'participation manuelle TND absente');
-  assert.ok(bodyManuel.includes('-0.20'), 'net plateforme négatif absent');
+  assert.ok(bodyManuel.includes('2.10'), 'participation manuelle nette TND absente');
+  assert.ok(bodyManuel.includes('3.90'), 'part restaurant manuelle absente');
+  assert.ok(bodyManuel.includes('0.70'), 'net plateforme manuel absent');
+  // Au-delà du max (25 % > 20 %) : autorisé, net négatif affiché.
+  w.yassirCalcSetPartManuelle('25');
+  const bodyManuel25 = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyManuel25.includes('3.50'), 'participation manuelle 25 % nette absente');
+  assert.ok(bodyManuel25.includes('-0.70'), 'net plateforme négatif absent');
   // Reset : retour au max proposé, champ vidé.
-  w.document.getElementById('calcPartManuelleInput').value = '15';
+  w.document.getElementById('calcPartManuelleInput').value = '25';
   w.yassirCalcResetPartManuelle();
   assert.equal(w.document.getElementById('calcPartManuelleInput').value, '', 'champ manuel non vidé au reset');
   assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('2.80'), 'retour au max proposé absent');
 
+  // Food cost ajustable 35 % : Pizza food cost 7,00. Switch Bogof ON :
+  // colonnes Bogof visibles (19), max 57,14 % (commission 4 / food
+  // cost 7), participation 4, restaurant 3, reçoit 20, net 0.
+  w.yassirCalcSetFoodCost('35');
+  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('7.00'), 'food cost ajusté 35 % absent');
+  w.yassirCalcSetBogof(true);
+  assert.equal(w.document.getElementById('calcBogofSwitch').checked, true, 'switch Bogof non coché');
+  const bogofHeadersOn = Array.from(w.document.querySelectorAll('#panelCalculateur .calc-bogof-col'));
+  assert.ok(bogofHeadersOn.every((th) => th.style.display !== 'none'), 'en-têtes Bogof masquées alors que switch ON');
+  const firstRowOn = w.document.querySelector('#calcRestoTableBody tr');
+  assert.equal(firstRowOn.cells.length, 19, 'colonnes Bogof absentes alors que switch ON');
+  const bodyBogof = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyBogof.includes('57.14 %'), 'Bogof max % food cost absent');
+  assert.ok(bodyBogof.includes('4.00'), 'Bogof participation max absente');
+  assert.ok(bodyBogof.includes('3.00'), 'Bogof part restaurant food cost absente');
+  // Manuel 15 % avec Bogof ON : Bogof participation 15 % x 7 = 1,05,
+  // restaurant 5,95, reçoit 17,05, net Bogof 2,95.
+  w.yassirCalcSetPartManuelle('15');
+  const bodyBogofManuel = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyBogofManuel.includes('1.05'), 'Bogof participation manuelle food cost absente');
+  assert.ok(bodyBogofManuel.includes('5.95'), 'Bogof part restaurant manuelle absente');
+  assert.ok(bodyBogofManuel.includes('17.05'), 'Bogof restaurant reçoit manuel absent');
+  assert.ok(bodyBogofManuel.includes('2.95'), 'Bogof net plateforme manuel absent');
+  // Retour défauts : manuel reset, food cost 40 %, Bogof OFF.
+  w.yassirCalcResetPartManuelle();
+  w.yassirCalcSetFoodCost('40');
+  w.yassirCalcSetBogof(false);
+  assert.equal(w.document.querySelector('#calcRestoTableBody tr').cells.length, 14, 'Bogof OFF ne masque pas les colonnes');
+
   // Restaurant sans taux feuille : commission dérivée des commandes
-  // (25 %, libellée), Burger prix 20, participation max -30 % = 3,50.
+  // (25 %, libellée), Burger prix 20, max proposé 25 %, participation
+  // max -30 % = 3,50 (base nette).
   w.yassirCalcSelectResto('resto dérivé');
   const detailDerive = w.document.getElementById('calcRestoDetail').textContent;
   assert.ok(detailDerive.includes('25.00 %'), 'taux dérivé 25 % absent : ' + detailDerive);
   assert.ok(detailDerive.includes('dérivé'), 'source dérivée non libellée');
   const bodyDerive = w.document.getElementById('calcRestoTableBody').textContent;
   assert.ok(bodyDerive.includes('Burger'), 'Burger absent du top 5 dérivé');
+  assert.ok(bodyDerive.includes('25.00 % (dérivé commandes)'), 'commission réelle dérivée absente du tableau');
   assert.ok(bodyDerive.includes('3.50'), 'participation max restaurant dérivé absente');
   w.yassirCalcSelectResto('resto calc');
 
-  // Bouton -50 % : remise 10, commission 2 (20 % x 10 net), participation 2, restaurant 8.
+  // Bouton -50 % : remise 10, net 10, commission 2, max 20 %,
+  // participation 2, restaurant 8, reçoit 10.
   w.yassirCalcSetRemise(50);
   const body50 = w.document.getElementById('calcRestoTableBody').textContent;
   assert.ok(body50.includes('10.00'), 'remise -50 % absente');
@@ -5031,19 +5149,42 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.ok(bodyTous.includes('Resto Calc'), 'Resto Calc absent de la vue tous');
   assert.ok(bodyTous.includes('Pizza'), 'Pizza absente de la vue tous');
 
-  // Export (vue tous filtrée, -50 %) : ligne Pizza participation max = 2,
-  // colonnes % (max proposé / choisie) et source commission incluses.
+  // Export Bogof OFF (vue tous filtrée, -50 %) : commission réelle,
+  // food cost, modèle net, AUCUNE colonne Bogof.
   const exp = w.yassirCalcConstruireExport();
   assert.ok(exp && exp.rows.length >= 3, 'export calculateur vide');
+  assert.ok(exp.headers.includes('Commission réelle %'), 'export sans commission réelle');
+  assert.ok(exp.headers.includes('Food cost (TND)'), 'export sans food cost');
   assert.ok(exp.headers.includes('Participation max proposée %'), 'export sans colonne max %');
   assert.ok(exp.headers.includes('Participation choisie %'), 'export sans colonne choisie %');
-  assert.ok(exp.headers.includes('Bogof participation max proposée %'), 'export sans colonne Bogof max %');
+  assert.ok(!exp.headers.some((h) => h.startsWith('Bogof')), 'export Bogof présent alors que switch OFF');
   const pizzaRow = exp.rows.find((r) => r[6] === 'Pizza' && r[2] === 'Resto Calc');
   assert.ok(pizzaRow, 'ligne Pizza absente de l’export');
+  assert.equal(pizzaRow[3], 20, 'export commission réelle %');
   assert.equal(pizzaRow[4], 'feuille', 'export source commission');
   assert.equal(pizzaRow[8], 20, 'export prix propre Pizza');
-  assert.equal(pizzaRow[12], 10, 'export participation max proposée % à -50 %');
-  assert.equal(pizzaRow[13], 10, 'export participation choisie % (max par défaut)');
-  assert.equal(pizzaRow[14], 2, 'export participation plateforme Pizza à -50 %');
+  assert.equal(pizzaRow[9], 40, 'export food cost %');
+  assert.equal(pizzaRow[10], 8, 'export food cost TND');
+  assert.equal(pizzaRow[12], 10, 'export prix net à -50 %');
+  assert.equal(pizzaRow[15], 20, 'export participation max proposée % = commission réelle');
+  assert.equal(pizzaRow[16], 20, 'export participation choisie % (max par défaut)');
+  assert.equal(pizzaRow[17], 2, 'export participation plateforme Pizza à -50 %');
+  assert.equal(pizzaRow[21], 0, 'export net plateforme au max');
+
+  // Export Bogof ON : colonnes Bogof food cost incluses.
+  w.yassirCalcSetBogof(true);
+  const expBogof = w.yassirCalcConstruireExport();
+  assert.ok(expBogof.headers.includes('Bogof participation max proposée %'), 'export sans colonne Bogof max %');
+  assert.ok(expBogof.headers.includes('Bogof net plateforme (TND)'), 'export sans Bogof net');
+  const pizzaBogofRow = expBogof.rows.find((r) => r[6] === 'Pizza' && r[2] === 'Resto Calc');
+  assert.ok(pizzaBogofRow, 'ligne Pizza Bogof absente de l’export');
+  assert.equal(pizzaBogofRow[22], 4, 'export Bogof commission');
+  assert.equal(pizzaBogofRow[23], 50, 'export Bogof max % food cost');
+  assert.equal(pizzaBogofRow[24], 50, 'export Bogof choisie %');
+  assert.equal(pizzaBogofRow[25], 4, 'export Bogof participation plateforme');
+  assert.equal(pizzaBogofRow[27], 4, 'export Bogof part restaurant food cost');
+  assert.equal(pizzaBogofRow[28], 20, 'export Bogof restaurant reçoit');
+  assert.equal(pizzaBogofRow[29], 0, 'export Bogof net plateforme');
+  w.yassirCalcSetBogof(false);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });

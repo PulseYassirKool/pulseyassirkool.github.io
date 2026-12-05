@@ -6,9 +6,8 @@
          (quantité livrée), leur prix propre (sans offre), et combien la
          plateforme peut participer au maximum sur une offre article
          (-10 % à -50 %, boutons preset) ou un Bogof (2ème article offert)
-         pour que les deux gagnent : participation max = commission gagnée
-         sur l'article, plafonnée au montant de la remise. Le restaurant
-         prend le reste de la remise.
+         pour que les deux gagnent. Le restaurant prend le reste de la
+         remise.
 
          Base de commission (alignée sur le moteur, 10-moteur-principal.js) :
          avec un taux personnalisé, CA = taux % x « chiffre d'affaire
@@ -16,10 +15,7 @@
          coupons (+ remise Admin). Pour une offre article à la charge du
          restaurant, sans coupon, la base est donc le prix NET après remise :
          commission = taux % x prix propre x (1 - remise %). C'est la
-         commission réellement gagnée sur l'article remisé ; participer
-         au-delà ferait perdre la plateforme. Bogof : l'article payé est au
-         prix plein, commission = taux % x prix propre, participation max
-         plafonnée au prix du 2ème article offert.
+         commission réellement gagnée sur l'article remisé.
 
          Données Yassir : colonne « Food Item » des commandes déjà chargées
          (« [Article{quantité}] », plusieurs séparés par virgule) + colonne
@@ -35,15 +31,27 @@
          (sinon Unit price). Les lignes « Buy 1 Get 1 Free » comptent dans
          les quantités (unités sorties), comme le Top de l'Analyse Restaurant.
 
-         Participation en % (correctif 2026-12-05, demande proprio) : la
-         participation se négocie en POINTS du prix propre, comme la feuille
-         « Offre Participation » (participation % + part restaurant % =
-         remise %). Le calculateur PROPOSE le max % par article
-         (= taux commission x (1 - remise %), plafonné à la remise) et le
-         proprio peut saisir une participation % MANUELLE globale (champ
-         vide = max proposé par article ; valeur saisie = appliquée partout,
-         plafonnée à la remise, aussi au Bogof ; net plateforme négatif
-         affiché en rouge si le choix dépasse le max, jamais bloqué).
+         Participation en % — BASE NETTE, toujours (décision proprio
+         2026-12-05, remplace l'ancien modèle en points du prix brut) :
+         participation plateforme = participation % x prix NET après
+         remise. Le max proposé % = taux de commission réel (au max, net
+         plateforme = prix net x (commission % - participation %) = 0).
+         Le proprio peut saisir une participation % MANUELLE globale
+         (champ vide = max proposé par article ; valeur saisie = appliquée
+         partout, montant plafonné au montant de la remise ; net
+         plateforme négatif affiché en rouge si le choix dépasse le max,
+         jamais bloqué). Exemple proprio : prix 11,60, remise -20 %,
+         prix net 9,28, commission 21,99 %, participation choisie 10 %
+         -> restaurant reçoit 9,28 x (1 - 21,99 % + 10 %) = 8,1664.
+
+         Food cost + Bogof (décision proprio 2026-12-05) : colonne food
+         cost = % ajustable du prix propre (défaut 40 %). Bogof derrière
+         un switcher (désactivé par défaut) : le client paie 1 article,
+         le 2ème est offert et la plateforme participe au FOOD COST du
+         2ème article (participation % x food cost, plafonnée au food
+         cost), pas à son prix plein. Max proposé Bogof % = commission
+         Bogof (taux x prix plein) / food cost. Colonne « Commission
+         réelle » (taux % + source) en début de tableau.
 
          Commission pour TOUS les restaurants (correctif 2026-12-05) : la
          feuille Commissions ne contient que les taux personnalisés
@@ -68,7 +76,13 @@
       var CALCULATEUR_PRIX_MAX_PLAUSIBLE = 1000;
 
       function calculateurArrondir2(valeur) {
-        return Number(Number(valeur || 0).toFixed(2));
+        // Arrondi monétaire demi-supérieur (54,975 -> 54,98) : le
+        // toFixed natif retombe à 54,97 à cause de la représentation
+        // binaire. Petit epsilon relatif avant arrondi.
+        var v = Number(valeur || 0);
+        if (!isFinite(v)) return 0;
+        var signe = v < 0 ? -1 : 1;
+        return signe * Math.round((Math.abs(v) + 1e-9) * 100) / 100;
       }
 
       function calculateurCleNom(nom) {
@@ -173,16 +187,35 @@
         return modes[0];
       }
 
-      // Calcul de participation pour UN article.
-      // prix : prix propre (TND) ; tauxCommission : % (ex. 20 pour 20 %) ;
+      // Food cost d'un article : % ajustable du prix propre (défaut
+      // 40 %). Prix inconnu = null (affiché « — »). % invalide = défaut.
+      var CALCULATEUR_FOOD_COST_PCT_DEFAUT = 40;
+      function calculateurFoodCostPctNormalise(foodCostPct) {
+        if (foodCostPct === null || foodCostPct === undefined || foodCostPct === '') {
+          return CALCULATEUR_FOOD_COST_PCT_DEFAUT;
+        }
+        var num = Number(foodCostPct);
+        if (!isFinite(num)) return CALCULATEUR_FOOD_COST_PCT_DEFAUT;
+        return Math.max(0, Math.min(100, num));
+      }
+      function calculateurFoodCost(prix, foodCostPct) {
+        var p = Number(prix);
+        if (!isFinite(p) || p <= 0) return null;
+        return calculateurArrondir2((calculateurFoodCostPctNormalise(foodCostPct) / 100) * p);
+      }
+
+      // Calcul de participation pour UN article — BASE NETTE.
+      // prix : prix propre (TND) ; tauxCommission : % réel (ex. 21,99) ;
       // remisePct : % de remise de l'offre article (10..50) ;
       // participationPctManuelle : participation % choisie par le proprio
-      // (points du prix propre), ou null/undefined = max proposé.
+      // (appliquée au prix NET après remise ; au food cost pour le
+      // Bogof), ou null/undefined = max proposé ;
+      // foodCostPct : % du prix propre (défaut 40).
       // Retourne null si prix ou commission inconnu (rien n'est calculé,
       // la saisie manuelle ne ressuscite jamais une ligne manquante).
       // Montants arrondis à 2 décimales, dérivés des composantes arrondies
       // pour que les sommes affichées tombent juste.
-      function calculateurParticipation(prix, tauxCommission, remisePct, participationPctManuelle) {
+      function calculateurParticipation(prix, tauxCommission, remisePct, participationPctManuelle, foodCostPct) {
         var p = Number(prix);
         var taux = Number(tauxCommission);
         var remise = Number(remisePct);
@@ -195,64 +228,91 @@
           var manuelleNum = Number(participationPctManuelle);
           if (isFinite(manuelleNum)) manuelle = Math.max(0, Math.min(100, manuelleNum));
         }
+        var foodPct = calculateurFoodCostPctNormalise(foodCostPct);
+        var foodCostBrut = (foodPct / 100) * p;
+        var foodCost = calculateurArrondir2(foodCostBrut);
 
         var d = remise / 100;
+        var prixNetBrut = p * (1 - d);
+        var prixNet = calculateurArrondir2(prixNetBrut);
         var montantRemise = calculateurArrondir2(p * d);
         // Commission réellement gagnée : taux x prix NET après remise
         // (base « chiffre d'affaire restaurant » du moteur).
-        var commission = calculateurArrondir2((taux / 100) * p * (1 - d));
-        // Max proposé en % (points du prix propre) : commission / prix,
-        // plafonné à la remise (participation % + restaurant % = remise %).
-        var participationMaxPct = calculateurArrondir2(Math.min(taux * (1 - d), remise));
+        var commission = calculateurArrondir2((taux / 100) * prixNetBrut);
+        // Max proposé % = taux de commission réel : au max, participation
+        // = commission et net plateforme = 0. Le montant reste plafonné
+        // à la remise (part restaurant jamais négative) ; le % CHOISI
+        // affiché est donc le % EFFECTIF après plafond, la demande
+        // d'origine étant conservée dans participationDemandeePct.
+        var participationMaxPct = calculateurArrondir2(taux);
         var participationDemandeePct = manuelle === null ? participationMaxPct : calculateurArrondir2(manuelle);
-        // Effectif plafonné à la remise : la plateforme ne finance jamais
-        // plus que la remise elle-même.
-        var participationPct = calculateurArrondir2(Math.min(participationDemandeePct, remise));
-        // Au max proposé, montant = commission plafonnée (exact, comme
-        // avant) ; en manuel, montant = % choisi x prix, plafonné remise.
-        var partPlateforme = manuelle === null
-          ? Math.min(commission, montantRemise)
-          : calculateurArrondir2(Math.min((participationPct / 100) * p, montantRemise));
+        var plafondPct = prixNetBrut > 0 ? (montantRemise / prixNetBrut) * 100 : 0;
+        var participationPct = calculateurArrondir2(Math.min(participationDemandeePct, plafondPct));
+        var partPlateforme = calculateurArrondir2(
+          Math.min((participationDemandeePct / 100) * prixNetBrut, montantRemise)
+        );
         var partRestaurant = calculateurArrondir2(montantRemise - partPlateforme);
-        var restoRecoit = calculateurArrondir2(p * (1 - d) - commission + partPlateforme);
+        // Restaurant reçoit = prix net - commission + participation
+        // = prix net x (1 - commission % + participation %) hors plafond.
+        var restoRecoit = calculateurArrondir2(prixNetBrut - commission + partPlateforme);
         // Peut être négatif si le choix manuel dépasse le max : affiché
         // honnêtement (rouge), jamais bloqué.
         var plateformeNet = calculateurArrondir2(commission - partPlateforme);
 
-        // Bogof : article payé au prix plein, 2ème offert (valeur = prix).
-        // Max proposé % = taux de commission (plafonné à 100 % du prix) ;
-        // la même saisie manuelle % s'applique, plafonnée au prix.
-        var commissionBogof = calculateurArrondir2((taux / 100) * p);
-        var bogofMaxPct = calculateurArrondir2(Math.min(taux, 100));
-        var bogofDemandeePct = manuelle === null ? bogofMaxPct : calculateurArrondir2(manuelle);
+        // Bogof : article payé au prix plein, 2ème offert. La plateforme
+        // participe au FOOD COST du 2ème article (pas à son prix plein) :
+        // participation = % choisi x food cost, plafonnée au food cost.
+        // Max proposé % = commission Bogof / food cost (net plateforme 0).
+        // Food cost nul : max indéfini (null, affiché « — »), participation
+        // nulle quelle que soit la saisie.
+        var commissionBogofBrute = (taux / 100) * p;
+        var commissionBogof = calculateurArrondir2(commissionBogofBrute);
+        var bogofMaxPct = foodCostBrut > 0
+          ? calculateurArrondir2((commissionBogofBrute / foodCostBrut) * 100)
+          : null;
+        var bogofDemandeePct = manuelle === null
+          ? (bogofMaxPct === null ? 100 : bogofMaxPct)
+          : calculateurArrondir2(manuelle);
         var bogofPct = calculateurArrondir2(Math.min(bogofDemandeePct, 100));
-        var partPlateformeBogof = manuelle === null
-          ? Math.min(commissionBogof, calculateurArrondir2(p))
-          : calculateurArrondir2(Math.min((bogofPct / 100) * p, p));
-        var partRestaurantBogof = calculateurArrondir2(p - partPlateformeBogof);
+        var partPlateformeBogof = calculateurArrondir2(
+          Math.min((bogofDemandeePct / 100) * foodCostBrut, foodCost)
+        );
+        var partRestaurantBogof = calculateurArrondir2(foodCost - partPlateformeBogof);
         var restoRecoitBogof = calculateurArrondir2(p - commissionBogof + partPlateformeBogof);
         var plateformeNetBogof = calculateurArrondir2(commissionBogof - partPlateformeBogof);
 
         return {
           prix: calculateurArrondir2(p),
+          prixNet: prixNet,
           tauxCommission: taux,
           remisePct: remise,
           montantRemise: montantRemise,
           commission: commission,
+          foodCostPct: foodPct,
+          foodCost: foodCost,
           participationMaxPct: participationMaxPct,
           participationDemandeePct: participationDemandeePct,
           participationPct: participationPct,
-          partRestaurantPct: calculateurArrondir2(remise - participationPct),
+          // Part restaurant en % du prix NET (même base que la
+          // participation choisie %).
+          partRestaurantPct: prixNetBrut > 0
+            ? calculateurArrondir2((partRestaurant / prixNetBrut) * 100)
+            : 0,
           partPlateforme: partPlateforme,
           partRestaurant: partRestaurant,
           restoRecoit: restoRecoit,
           plateformeNet: plateformeNet,
           bogof: {
             commission: commissionBogof,
+            foodCostPct: foodPct,
+            foodCost: foodCost,
             participationMaxPct: bogofMaxPct,
             participationDemandeePct: bogofDemandeePct,
             participationPct: bogofPct,
-            partRestaurantPct: calculateurArrondir2(100 - bogofPct),
+            // Part restaurant en % du food cost du 2ème article.
+            partRestaurantPct: foodCost > 0
+              ? calculateurArrondir2((partRestaurantBogof / foodCost) * 100)
+              : 0,
             partPlateforme: partPlateformeBogof,
             partRestaurant: partRestaurantBogof,
             restoRecoit: restoRecoitBogof,
@@ -469,6 +529,7 @@
       window.yassirCalcParseFoodItem = calculateurParseFoodItem;
       window.yassirCalcPrixPropre = calculateurPrixPropre;
       window.yassirCalcParticipation = calculateurParticipation;
+      window.yassirCalcFoodCost = calculateurFoodCost;
       window.yassirCalcAgregerYassir = calculateurAgregerYassir;
       window.yassirCalcAgregerKool = calculateurAgregerKool;
       window.yassirCalcTop5 = calculateurTop5;
@@ -482,6 +543,11 @@
       var calcRemisePct = 30;
       // Participation % manuelle globale : null = max proposé par article.
       var calcPartManuellePct = null;
+      // Food cost global : % du prix propre (défaut 40 %, ajustable).
+      var calcFoodCostPct = CALCULATEUR_FOOD_COST_PCT_DEFAUT;
+      // Bogof derrière un switcher : désactivé par défaut (tableau
+      // article plus étroit), colonnes Bogof affichées seulement si ON.
+      var calcBogofActif = false;
       var calcViewMode = 'recherche';
       var calcSelectedRestoCle = '';
       var calcFilterQuery = '';
@@ -633,23 +699,40 @@
         return libelle;
       }
 
+      // Nombre de colonnes du tableau selon le switch Bogof
+      // (14 colonnes article + 5 colonnes Bogof si activé).
+      function calculateurNbColonnes() {
+        return calcBogofActif ? 19 : 14;
+      }
+
       // Une ligne article du tableau (partagée recherche / tous).
-      // Colonnes % : max proposé, choix effectif (manuel ou max), Bogof
-      // max. Net plateforme négatif (choix manuel au-delà du max) en rouge.
+      // Ordre : article, qté, prix propre, commission réelle %, food
+      // cost, remise, commission TND, participation max proposée %,
+      // choisie % (effective après plafond), montants, restaurant
+      // reçoit, net plateforme, puis Bogof si le switch est ON.
+      // Net plateforme négatif (choix manuel au-delà du max) en rouge.
+      // Commission réelle et food cost s'affichent dès qu'ils sont
+      // connus, même si l'autre donnée manque (jamais de faux 0).
       function calculateurLigneArticleHtml(resto, article, rang) {
-        var calc = calculateurParticipation(article.prix, resto.commission ? resto.commission.taux : null, calcRemisePct, calcPartManuellePct);
+        var taux = resto.commission ? resto.commission.taux : null;
+        var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct, calcFoodCostPct);
+        var foodCost = calculateurFoodCost(article.prix, calcFoodCostPct);
         var tdNum = 'px-3 py-2 whitespace-nowrap text-right font-mono';
         var tdNumFort = 'px-3 py-2 whitespace-nowrap text-right font-mono font-bold text-[#6C2BD9] bg-[#F3EBFF]/50';
         var tdNumResto = 'px-3 py-2 whitespace-nowrap text-right font-mono font-semibold text-[#00897B]';
         var tdNet = tdNum;
         if (calc && calc.plateformeNet < 0) tdNet = tdNum + ' font-bold text-red-600 bg-red-50';
+        var tdNetBogof = tdNum;
+        if (calc && calc.bogof.plateformeNet < 0) tdNetBogof = tdNum + ' font-bold text-red-600 bg-red-50';
         var tdChoix = tdNumFort;
         if (calc && calcPartManuellePct !== null) tdChoix = tdNumFort + ' ring-1 ring-inset ring-[#FF2A6D]/40';
-        return '<tr class="hover:bg-[#F3EBFF]/40 transition-colors">' +
+        var html = '<tr class="hover:bg-[#F3EBFF]/40 transition-colors">' +
           '<td class="px-3 py-2 text-slate-400 font-mono bg-slate-50 border-r border-slate-100">' + Number(rang) + '</td>' +
           '<td class="px-3 py-2 font-semibold text-[#1A1A2E]">' + escapeHtml(article.nom) + '</td>' +
           '<td class="' + tdNum + '">' + fmtCalcQuantite(article.quantite) + '</td>' +
           '<td class="' + tdNum + ' font-bold">' + fmtCalcMontant(article.prix) + '</td>' +
+          '<td class="' + tdNum + '">' + escapeHtml(fmtCalcCommission(resto)) + '</td>' +
+          '<td class="' + tdNum + '">' + fmtCalcMontant(foodCost) + '</td>' +
           '<td class="' + tdNum + ' text-[#FF2A6D]">' + fmtCalcMontant(calc ? calc.montantRemise : null) + '</td>' +
           '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.commission : null) + '</td>' +
           '<td class="' + tdNum + '">' + fmtCalcPct(calc ? calc.participationMaxPct : null) + '</td>' +
@@ -657,11 +740,15 @@
           '<td class="' + tdNumFort + '">' + fmtCalcMontant(calc ? calc.partPlateforme : null) + '</td>' +
           '<td class="' + tdNumResto + '">' + fmtCalcMontant(calc ? calc.partRestaurant : null) + '</td>' +
           '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.restoRecoit : null) + '</td>' +
-          '<td class="' + tdNet + '">' + fmtCalcMontant(calc ? calc.plateformeNet : null) + '</td>' +
-          '<td class="' + tdNum + '">' + fmtCalcPct(calc ? calc.bogof.participationMaxPct : null) + '</td>' +
-          '<td class="' + tdNumFort + '">' + fmtCalcMontant(calc ? calc.bogof.partPlateforme : null) + '</td>' +
-          '<td class="' + tdNumResto + '">' + fmtCalcMontant(calc ? calc.bogof.partRestaurant : null) + '</td>' +
-          '</tr>';
+          '<td class="' + tdNet + '">' + fmtCalcMontant(calc ? calc.plateformeNet : null) + '</td>';
+        if (calcBogofActif) {
+          html += '<td class="' + tdNum + '">' + fmtCalcPct(calc ? calc.bogof.participationMaxPct : null) + '</td>' +
+            '<td class="' + tdNumFort + '">' + fmtCalcMontant(calc ? calc.bogof.partPlateforme : null) + '</td>' +
+            '<td class="' + tdNumResto + '">' + fmtCalcMontant(calc ? calc.bogof.partRestaurant : null) + '</td>' +
+            '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.bogof.restoRecoit : null) + '</td>' +
+            '<td class="' + tdNetBogof + '">' + fmtCalcMontant(calc ? calc.bogof.plateformeNet : null) + '</td>';
+        }
+        return html + '</tr>';
       }
 
       function calculateurEnteteRestoHtml(resto) {
@@ -669,7 +756,7 @@
           ' • Commission ' + fmtCalcCommission(resto) +
           ' • ' + fmtCalcQuantite(resto.commandesLivrees) + ' commande(s) livrée(s)';
         return '<tr class="bg-[#F3EBFF]">' +
-          '<td colspan="15" class="px-3 py-2">' +
+          '<td colspan="' + Number(calculateurNbColonnes()) + '" class="px-3 py-2">' +
           '<span class="font-extrabold text-[#1A1A2E]">' + escapeHtml(resto.nom) + '</span>' +
           '<span class="text-slate-500"> — ' + escapeHtml(meta) + '</span>' +
           '</td></tr>';
@@ -680,7 +767,7 @@
           return calculateurLigneArticleHtml(resto, article, idx + 1);
         }).join('');
         if (!lignes) {
-          lignes = '<tr><td colspan="15" class="px-4 py-6 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
+          lignes = '<tr><td colspan="' + Number(calculateurNbColonnes()) + '" class="px-4 py-6 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
         }
         return calculateurEnteteRestoHtml(resto) + lignes;
       }
@@ -720,6 +807,17 @@
             : 'px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 hover:bg-[#F3EBFF] transition cursor-pointer';
         });
 
+        // Switch Bogof : colonnes Bogof visibles seulement si ON.
+        var bogofSwitch = document.getElementById('calcBogofSwitch');
+        if (bogofSwitch) bogofSwitch.checked = calcBogofActif;
+        document.querySelectorAll('#panelCalculateur .calc-bogof-col').forEach(function (th) {
+          th.style.display = calcBogofActif ? '' : 'none';
+        });
+        var foodCostInput = document.getElementById('calcFoodCostInput');
+        if (foodCostInput && document.activeElement !== foodCostInput) {
+          foodCostInput.value = String(calcFoodCostPct);
+        }
+
         var thRemise = document.getElementById('calcThRemise');
         if (thRemise) thRemise.textContent = 'Remise -' + calcRemisePct + ' % (TND)';
         var thRemiseTous = document.getElementById('calcThRemiseTous');
@@ -733,6 +831,8 @@
             ' • Période : ' + periode +
             ' • Remise article : -' + calcRemisePct + ' %' +
             ' • Participation : ' + (calcPartManuellePct === null ? 'max proposé par article' : 'manuelle ' + Number(calcPartManuellePct).toFixed(2) + ' %') +
+            ' • Food cost : ' + Number(calcFoodCostPct).toFixed(2) + ' % du prix propre' +
+            ' • Bogof : ' + (calcBogofActif ? 'activé (participation au food cost du 2ème article)' : 'désactivé') +
             ' • Périmètre : ' + (filtreAm === 'ALL' ? 'tous les portefeuilles' : filtreAm);
         }
 
@@ -821,7 +921,7 @@
           '<p class="text-xs text-slate-500 mt-1">' + escapeHtml(meta) + '</p>';
 
         if (selected.top5.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="15" class="px-4 py-8 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="' + Number(calculateurNbColonnes()) + '" class="px-4 py-8 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
           return;
         }
         tbody.innerHTML = selected.top5.map(function (article, idx) {
@@ -840,7 +940,7 @@
         var pageRestos = filtres.slice(startIdx, startIdx + CALCULATEUR_PAGE_SIZE);
 
         if (pageRestos.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="15" class="px-4 py-10 text-center text-slate-400">Aucun restaurant trouvé pour ce filtre.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="' + Number(calculateurNbColonnes()) + '" class="px-4 py-10 text-center text-slate-400">Aucun restaurant trouvé pour ce filtre.</td></tr>';
         } else {
           tbody.innerHTML = pageRestos.map(function (resto) {
             return calculateurBlocRestoHtml(resto);
@@ -913,27 +1013,38 @@
         }
         if (cible.length === 0) return null;
 
+        // Export aligné sur le modèle NET + commission réelle + food
+        // cost ; colonnes Bogof incluses seulement si le switch est ON
+        // (même règle que l'affichage).
         var headers = [
-          'Portefeuille AM', 'Area', 'Restaurant', 'Commission %', 'Source commission',
+          'Portefeuille AM', 'Area', 'Restaurant', 'Commission réelle %', 'Source commission',
           'Rang', 'Article',
-          'Quantité vendue (période)', 'Prix propre (TND)', 'Remise %',
+          'Quantité vendue (période)', 'Prix propre (TND)',
+          'Food cost %', 'Food cost (TND)',
+          'Remise %', 'Prix net après remise (TND)',
           'Montant remise (TND)', 'Commission plateforme (TND)',
           'Participation max proposée %', 'Participation choisie %',
-          'Participation plateforme (TND)', 'Part restaurant %', 'Part restaurant (TND)',
-          'Restaurant reçoit (TND)', 'Net plateforme (TND)',
-          'Bogof participation max proposée %', 'Bogof participation choisie %',
-          'Bogof participation plateforme (TND)', 'Bogof part restaurant %',
-          'Bogof part restaurant (TND)',
-          'Bogof restaurant reçoit (TND)', 'Bogof net plateforme (TND)'
+          'Participation plateforme (TND)', 'Part restaurant (% du prix net)', 'Part restaurant (TND)',
+          'Restaurant reçoit (TND)', 'Net plateforme (TND)'
         ];
+        if (calcBogofActif) {
+          headers = headers.concat([
+            'Bogof commission plateforme (TND)',
+            'Bogof participation max proposée %', 'Bogof participation choisie %',
+            'Bogof participation plateforme (TND)', 'Bogof part restaurant (% du food cost)',
+            'Bogof part restaurant (TND)',
+            'Bogof restaurant reçoit (TND)', 'Bogof net plateforme (TND)'
+          ]);
+        }
         var sourceLibelle = { feuille: 'feuille', derive: 'dérivé commandes', market: 'Market' };
         var rows = [];
         cible.forEach(function (resto) {
           var taux = resto.commission ? resto.commission.taux : null;
           var source = resto.commission && resto.commission.source ? (sourceLibelle[resto.commission.source] || '') : '';
           resto.top5.forEach(function (article, idx) {
-            var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct);
-            rows.push([
+            var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct, calcFoodCostPct);
+            var foodCost = calculateurFoodCost(article.prix, calcFoodCostPct);
+            var row = [
               resto.am,
               resto.area || '',
               resto.nom,
@@ -943,7 +1054,10 @@
               article.nom,
               article.quantite,
               article.prix === null ? '' : article.prix,
+              article.prix === null ? '' : calcFoodCostPct,
+              foodCost === null ? '' : foodCost,
               calcRemisePct,
+              calc ? calc.prixNet : '',
               calc ? calc.montantRemise : '',
               calc ? calc.commission : '',
               calc ? calc.participationMaxPct : '',
@@ -952,15 +1066,21 @@
               calc ? calc.partRestaurantPct : '',
               calc ? calc.partRestaurant : '',
               calc ? calc.restoRecoit : '',
-              calc ? calc.plateformeNet : '',
-              calc ? calc.bogof.participationMaxPct : '',
-              calc ? calc.bogof.participationPct : '',
-              calc ? calc.bogof.partPlateforme : '',
-              calc ? calc.bogof.partRestaurantPct : '',
-              calc ? calc.bogof.partRestaurant : '',
-              calc ? calc.bogof.restoRecoit : '',
-              calc ? calc.bogof.plateformeNet : ''
-            ]);
+              calc ? calc.plateformeNet : ''
+            ];
+            if (calcBogofActif) {
+              row = row.concat([
+                calc ? calc.bogof.commission : '',
+                calc && calc.bogof.participationMaxPct !== null ? calc.bogof.participationMaxPct : '',
+                calc ? calc.bogof.participationPct : '',
+                calc ? calc.bogof.partPlateforme : '',
+                calc ? calc.bogof.partRestaurantPct : '',
+                calc ? calc.bogof.partRestaurant : '',
+                calc ? calc.bogof.restoRecoit : '',
+                calc ? calc.bogof.plateformeNet : ''
+              ]);
+            }
+            rows.push(row);
           });
         });
         if (rows.length === 0) return null;
@@ -998,18 +1118,42 @@
         renderCalculateurPanel();
       };
 
-      // Participation % manuelle globale. Champ vide / invalide = retour
-      // au max proposé par article. Valeur bornée 0..50 (le plafond à la
-      // remise s'applique ligne par ligne). Le champ n'est jamais réécrit
-      // pendant la saisie ; seul le bouton reset le vide.
+      // Participation % manuelle globale (base NETTE ; food cost pour
+      // le Bogof). Champ vide / invalide = retour au max proposé par
+      // article. Valeur bornée 0..100 (le max Bogof peut dépasser
+      // 50 % : commission / food cost) ; les plafonds montant remise /
+      // food cost s'appliquent ligne par ligne. Le champ n'est jamais
+      // réécrit pendant la saisie ; seul le bouton reset le vide.
       window.yassirCalcSetPartManuelle = function (val) {
         var txt = String(val === null || val === undefined ? '' : val).trim().replace(',', '.');
         if (!txt) {
           calcPartManuellePct = null;
         } else {
           var num = Number(txt);
-          calcPartManuellePct = isFinite(num) ? Math.max(0, Math.min(50, num)) : null;
+          calcPartManuellePct = isFinite(num) ? Math.max(0, Math.min(100, num)) : null;
         }
+        renderCalculateurPanel();
+      };
+
+      // Food cost global : % du prix propre, défaut 40 %, borné 0..100.
+      // Champ vide / invalide = retour au défaut 40 %.
+      window.yassirCalcSetFoodCost = function (val) {
+        var txt = String(val === null || val === undefined ? '' : val).trim().replace(',', '.');
+        if (!txt) {
+          calcFoodCostPct = CALCULATEUR_FOOD_COST_PCT_DEFAUT;
+        } else {
+          var num = Number(txt);
+          calcFoodCostPct = isFinite(num)
+            ? Math.max(0, Math.min(100, num))
+            : CALCULATEUR_FOOD_COST_PCT_DEFAUT;
+        }
+        renderCalculateurPanel();
+      };
+
+      // Switch Bogof : affiche/masque les colonnes Bogof (participation
+      // au food cost du 2ème article) dans les deux vues et l'export.
+      window.yassirCalcSetBogof = function (actif) {
+        calcBogofActif = !!actif;
         renderCalculateurPanel();
       };
 
