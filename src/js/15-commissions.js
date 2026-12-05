@@ -89,10 +89,21 @@
             showToast('Relecture de la feuille impossible pour le moment : vos taux actuels sont conservés.', 'error');
             return false;
           }
-          state.customCommissions = Object.assign({}, res.map);
-          saveCommissionsToStore();
-          executerTraitementMetier();
-          window.yassirRenderCommTable();
+          // Bascule de marque pendant la lecture : la carte relue appartient
+          // à `brand` — l'archive et le repli de CETTE marque sont mis à
+          // jour, mais l'état actif (autre marque) n'est pas écrasé
+          // (correctif 2026-12-05, carte Yassir en contexte Kool).
+          var carte = Object.assign({}, res.map);
+          saveCommissionsToStore(brand, carte);
+          if (typeof brandArchives !== 'undefined' && brandArchives[brand]) {
+            brandArchives[brand].customCommissions = Object.assign({}, carte);
+            brandArchives[brand].commissionsSynced = true;
+          }
+          if ((typeof currentBrand !== 'undefined' ? currentBrand : 'yassir') === brand) {
+            state.customCommissions = carte;
+            executerTraitementMetier();
+            window.yassirRenderCommTable();
+          }
           showToast('Grille relue depuis Google Sheets (<strong>' + res.count + ' restaurants</strong>).', 'success');
           return true;
         });

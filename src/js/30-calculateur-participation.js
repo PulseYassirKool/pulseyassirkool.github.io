@@ -580,10 +580,22 @@
         // période explicites (le taux dérivé dépend des commandes de la
         // période). La participation manuelle % n'y entre pas : elle ne
         // change que le rendu, pas l'agrégation.
+        // Empreinte du CONTENU de la carte commissions (pas seulement sa
+        // taille) : une carte remplacée à taille égale — ex. carte Yassir
+        // restaurée en contexte Kool puis carte Kool relue — doit
+        // invalider le cache (correctif 2026-12-05).
+        var commMap = state.customCommissions || {};
+        var commEmpreinte = Object.keys(commMap).length + ':';
+        var commHash = 0;
+        Object.keys(commMap).forEach(function (k) {
+          var s = k + '=' + commMap[k];
+          for (var i = 0; i < s.length; i++) commHash = ((commHash * 31) + s.charCodeAt(i)) | 0;
+        });
+        commEmpreinte += commHash;
         var cacheKey = String(state._calcRevision || 0) + '|' + (isKool ? 'kool' : 'yassir') + '|' +
           getEffectiveAmFilter() + '|' + getPolygonFilterKey() + '|' +
           state.marketRows.length + '|' + state.foodRows.length + '|' +
-          Object.keys(state.customCommissions || {}).length + '|' +
+          commEmpreinte + '|' +
           (window.koolOrderItemsRawCount || 0) + '|' +
           String(state.dateStart || '') + '|' + String(state.dateEnd || '');
         if (_calculateurCache.key === cacheKey) return _calculateurCache;

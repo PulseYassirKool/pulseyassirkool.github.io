@@ -1023,6 +1023,7 @@
             updatedCommCount = commResult.count;
             safeSet(STORAGE_KEYS.COMMISSIONS, JSON.stringify(freshComm));
             brandArchives.yassir.customCommissions = Object.assign({}, freshComm);
+            brandArchives.yassir.commissionsSynced = true;
             if (currentBrand === 'yassir') {
               state.customCommissions = Object.assign({}, freshComm);
             }

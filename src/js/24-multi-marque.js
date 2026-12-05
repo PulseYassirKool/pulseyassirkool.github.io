@@ -296,7 +296,12 @@
           dateEnd: '',
           minAvailableDate: '',
           maxAvailableDate: '',
-          initialized: false
+          initialized: false,
+          // Commissions relues depuis la feuille DANS cette session ?
+          // (correctif 2026-12-05 : une carte restaurée du cache peut être
+          // celle de l'autre marque — 215 taux Yassir en contexte Kool —
+          // et restait figée si la lecture avait échoué une fois.)
+          commissionsSynced: false
         },
         kool: {
           rawSourceRows: [],
@@ -316,7 +321,8 @@
           minAvailableDate: '',
           maxAvailableDate: '',
           initialized: false,
-          syncedFromSheet: false
+          syncedFromSheet: false,
+          commissionsSynced: false
         }
       };
 
@@ -1005,6 +1011,7 @@
           if (commCount > 0) {
             safeSet('kool_vf_commissions_v1', JSON.stringify(koolCommMap));
             brandArchives.kool.customCommissions = Object.assign({}, koolCommMap);
+            brandArchives.kool.commissionsSynced = true;
           }
 
           // B. Portefeuilles Kool (sans Eya Majdoub)
@@ -1238,10 +1245,39 @@
         });
       };
 
+      // Correctif 2026-12-05 (commissions Kool = carte Yassir, 273 restos
+      // « sans commission » au calculateur) : la carte restaurée du cache
+      // (archive de marque / localStorage) peut être celle de l'AUTRE
+      // marque, et si la lecture Commissions a échoué une fois (quota),
+      // rien ne la relisait — la bascule avec lignes déjà présentes
+      // affichait sans synchroniser. Tant que les commissions de la
+      // marque cible n'ont pas été relues avec succès dans cette session,
+      // chaque bascule relance la synchro automatique de la marque (une
+      // seule à la fois) ; l'affichage immédiat n'est pas bloqué.
+      var _commissionsSyncEnCours = {};
+      function assurerCommissionsMarque(brand) {
+        var archive = brandArchives[brand];
+        if (!archive || archive.commissionsSynced || _commissionsSyncEnCours[brand]) return;
+        _commissionsSyncEnCours[brand] = true;
+        var promesse;
+        try {
+          promesse = (brand === 'kool')
+            ? window.yassirSyncKoolSheets(false)
+            : window.yassirSyncAllFromGoogleSheets(false);
+        } catch (e) {
+          promesse = null;
+        }
+        Promise.resolve(promesse).catch(function () {}).then(function () {
+          _commissionsSyncEnCours[brand] = false;
+        });
+      }
+      window.yassirAssurerCommissionsMarque = assurerCommissionsMarque;
+
       window.yassirSwitchBrand = function (targetBrand) {
         var nextBrand = (targetBrand === 'kool') ? 'kool' : 'yassir';
         if (nextBrand === currentBrand && brandArchives[nextBrand].initialized) {
           applyBrandVisualTheme(nextBrand);
+          if (currentUser) assurerCommissionsMarque(nextBrand);
           return;
         }
 
@@ -1266,10 +1302,12 @@
         if (state.marketRows.length > 0 || state.foodRows.length > 0) {
           mettreAJourBarreDatesEtFichiers();
           mettreAJourInterface();
+          assurerCommissionsMarque(currentBrand);
           return;
         } else if (state.rawSourceRows && state.rawSourceRows.length > 1) {
           executerTraitementMetier();
           saveCurrentStateToBrandCache(currentBrand);
+          assurerCommissionsMarque(currentBrand);
           return;
         } else {
           mettreAJourBarreDatesEtFichiers();
@@ -1290,6 +1328,8 @@
           if (currentBrand === 'kool' && !brandArchives.kool.syncedFromSheet) {
             // Chargement automatique (silencieux) : la synchro manuelle est réservée au propriétaire.
             window.yassirSyncKoolSheets(false);
+          } else {
+            assurerCommissionsMarque(currentBrand);
           }
         });
       };

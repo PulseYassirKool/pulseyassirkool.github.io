@@ -5188,3 +5188,53 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   w.yassirCalcSetBogof(false);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
+
+// ---- Régression 2026-12-05 : commissions Kool remplacées par la carte
+// Yassir (215 taux APP=Yassir en mémoire en marque Kool, 273 restaurants
+// « sans commission » au calculateur alors que la feuille contient 434
+// taux APP=Kool). Scénario : le repli localStorage Kool contient la carte
+// Yassir et la lecture Commissions Kool échoue pendant la 1re synchro
+// (quota) — la carte fausse restait ensuite figée : la bascule de marque
+// avec lignes déjà présentes ne relançait aucune synchro. La bascule
+// suivante doit réessayer la lecture des commissions de la marque cible
+// tant qu'elle n'a pas réussi dans la session, et le calculateur doit
+// retrouver les taux Kool (sans commission = 0 ici).
+test('Kool : carte commissions Yassir en contexte Kool — la bascule réessaie et le calculateur retrouve les taux Kool', async () => {
+  const commApp = toCsv([
+    ['Restaurant', 'Commission', 'APP'],
+    ['Resto Yassir A', '25', 'Yassir'],
+    ['Resto Alpha', '20', 'Kool'],
+    ['Resto Beta', '15', 'Kool']
+  ]);
+  const w = bootKool({ comm: commApp });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // Synchro de connexion Yassir terminée : carte Yassir (1 taux) en mémoire.
+  await waitFor(() => w.document.getElementById('badgeCommCount').textContent.startsWith('1 taux'));
+  // Repli Kool pollué par la carte Yassir + lecture Commissions en échec
+  // pendant la 1re bascule Kool (quota) : la carte fausse est restaurée.
+  w.localStorage.setItem('kool_vf_commissions_v1', JSON.stringify({ 'resto yassir a': 25 }));
+  googleFailTabs.add('Commissions');
+  w.yassirSwitchBrand('kool');
+  await waitFor(() => {
+    w.yassirApplyDatePreset('ALL');
+    w.yassirSwitchTab('calculateur');
+    return w.document.getElementById('calcKpiRestos').textContent === '2'
+      && w.document.getElementById('calcKpiSansCommission').textContent === '2';
+  });
+  assert.ok(w.document.getElementById('badgeCommCount').textContent.startsWith('1 taux'),
+    'carte Yassir (1 taux) attendue en contexte Kool avant réparation : ' + w.document.getElementById('badgeCommCount').textContent);
+  // La feuille redevient lisible : bascule Yassir puis Kool (lignes Kool
+  // déjà présentes) — la lecture des commissions Kool doit être réessayée
+  // et le calculateur doit retrouver Alpha/Beta (sans commission = 0).
+  googleFailTabs.delete('Commissions');
+  w.yassirSwitchBrand('yassir');
+  await wait(400);
+  w.yassirSwitchBrand('kool');
+  await waitFor(() => {
+    w.yassirApplyDatePreset('ALL');
+    w.yassirSwitchTab('calculateur');
+    return w.document.getElementById('calcKpiSansCommission').textContent === '0'
+      && w.document.getElementById('badgeCommCount').textContent.startsWith('2 taux');
+  });
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});

@@ -51,11 +51,14 @@
         return copy;
       }
 
-      function saveCommissionsToStore() {
-        var key = (typeof currentBrand !== 'undefined' && currentBrand === 'kool')
-          ? 'kool_vf_commissions_v1'
-          : STORAGE_KEYS.COMMISSIONS;
-        safeSet(key, JSON.stringify(state.customCommissions));
+      function saveCommissionsToStore(brand, map) {
+        // brand/map explicites quand l'appelant connaît la marque d'origine
+        // (relecture asynchrone : la marque active a pu changer entre-temps,
+        // écrire la carte Kool sous la clé Yassir — ou l'inverse — pollue
+        // le repli de l'autre marque, correctif 2026-12-05).
+        var marque = brand || ((typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'kool' : 'yassir');
+        var key = (marque === 'kool') ? 'kool_vf_commissions_v1' : STORAGE_KEYS.COMMISSIONS;
+        safeSet(key, JSON.stringify(map || state.customCommissions));
       }
 
       function buildDefaultPortfolioMap() {
