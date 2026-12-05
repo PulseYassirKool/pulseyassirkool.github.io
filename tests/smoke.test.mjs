@@ -4756,6 +4756,96 @@ test('Calculateur : participation article + Bogof (base nette, plafond remise, m
   assert.equal(calc(null, 20, 30), null, 'prix inconnu');
   assert.equal(calc(20, null, 30), null, 'commission inconnue');
   assert.equal(calc(0, 20, 30), null, 'prix 0 = inconnu');
+  // Participation en % (points du prix propre) : max proposé = taux x
+  // (1 - remise), plafonné à la remise ; choix = max par défaut.
+  assert.equal(c.participationMaxPct, 14, 'max proposé % (20 % x 0,70)');
+  assert.equal(c.participationPct, 14, 'choix = max par défaut');
+  assert.equal(c.partRestaurantPct, 16, 'participation % + restaurant % = remise %');
+  assert.equal(c.bogof.participationMaxPct, 20, 'Bogof max % = taux commission');
+  assert.equal(cap.participationMaxPct, 10, 'max % plafonné à la remise');
+  // Cas réel Route 66 Menzah 6 : prix 13, taux 23,8 %, remise -30 % :
+  // max proposé 16,66 % = 2,17 TND (inchangé), Bogof max 23,8 % = 3,09.
+  const r66 = calc(13, 23.8, 30);
+  assert.equal(r66.participationMaxPct, 16.66, 'Route 66 max proposé %');
+  assert.equal(r66.partPlateforme, 2.17, 'Route 66 participation max TND inchangée');
+  assert.equal(r66.bogof.participationMaxPct, 23.8, 'Route 66 Bogof max %');
+  assert.equal(r66.bogof.partPlateforme, 3.09, 'Route 66 Bogof max TND inchangé');
+  // Choix manuel 15 % : plateforme 1,95, restaurant 1,95, reçoit 8,88,
+  // net plateforme +0,22 ; Bogof même % : 1,95 / 11,05, net +1,14.
+  const m15 = calc(13, 23.8, 30, 15);
+  assert.equal(m15.participationPct, 15, 'choix manuel 15 %');
+  assert.equal(m15.partPlateforme, 1.95, 'manuel 15 % plateforme TND');
+  assert.equal(m15.partRestaurant, 1.95, 'manuel 15 % restaurant TND');
+  assert.equal(m15.partRestaurantPct, 15);
+  assert.equal(m15.restoRecoit, 8.88, 'manuel 15 % restaurant reçoit');
+  assert.equal(m15.plateformeNet, 0.22, 'manuel 15 % net plateforme');
+  assert.equal(m15.bogof.participationPct, 15, 'Bogof choix manuel %');
+  assert.equal(m15.bogof.partPlateforme, 1.95, 'Bogof manuel 15 % plateforme');
+  assert.equal(m15.bogof.partRestaurant, 11.05, 'Bogof manuel 15 % restaurant');
+  assert.equal(m15.bogof.plateformeNet, 1.14, 'Bogof manuel 15 % net');
+  // Choix manuel 10 % : plateforme 1,30, restaurant 2,60, net +0,87.
+  const m10 = calc(13, 23.8, 30, 10);
+  assert.equal(m10.partPlateforme, 1.3, 'manuel 10 % plateforme TND');
+  assert.equal(m10.partRestaurant, 2.6, 'manuel 10 % restaurant TND');
+  assert.equal(m10.restoRecoit, 8.23, 'manuel 10 % restaurant reçoit');
+  assert.equal(m10.plateformeNet, 0.87, 'manuel 10 % net plateforme');
+  // Au-delà du max : autorisé, net négatif honnête (jamais bloqué).
+  const m20 = calc(13, 23.8, 30, 20);
+  assert.equal(m20.partPlateforme, 2.6, 'manuel 20 % plateforme TND');
+  assert.equal(m20.plateformeNet, -0.43, 'net négatif si choix > max');
+  // Plafond remise : manuel 40 % sur remise 30 % = toute la remise.
+  const mCap = calc(13, 23.8, 30, 40);
+  assert.equal(mCap.participationDemandeePct, 40, 'demande conservée');
+  assert.equal(mCap.participationPct, 30, 'effectif plafonné à la remise');
+  assert.equal(mCap.partPlateforme, 3.9, 'plateforme finance toute la remise');
+  assert.equal(mCap.partRestaurant, 0);
+  // Manuel ne ressuscite jamais une ligne manquante ; reset (null) = max.
+  assert.equal(calc(null, 23.8, 30, 15), null, 'prix inconnu + manuel = null');
+  assert.equal(calc(13, null, 30, 15), null, 'commission inconnue + manuel = null');
+  assert.equal(calc(13, 23.8, 30, null).partPlateforme, 2.17, 'reset = max proposé');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Calculateur : commission dérivée des commandes + priorité des sources', () => {
+  const w = boot();
+  const tauxDerive = w.yassirCalcTauxDerive;
+  const resoudre = w.yassirCalcResoudreTauxCommission;
+  const agreger = w.yassirCalcAgregerYassir;
+  assert.ok(typeof tauxDerive === 'function' && typeof resoudre === 'function', 'fonctions commission non exposées');
+  // Taux effectif = somme CA / somme CA restaurant.
+  assert.equal(tauxDerive(200, 1000), 20, 'taux dérivé 20 %');
+  assert.equal(tauxDerive(238, 1000), 23.8, 'taux dérivé 23,8 %');
+  assert.equal(tauxDerive(0, 1000), null, 'CA total 0 = inconnu (pas un faux 0 %)');
+  assert.equal(tauxDerive(100, 0), null, 'base 0 = inconnu');
+  assert.equal(tauxDerive(-5, 1000), null, 'CA négatif = inconnu');
+  assert.equal(tauxDerive(800, 1000), 60, 'plafond de vraisemblance 60 %');
+  // Priorité : feuille > dérivé (Yassir) > Market 5 % > inconnu.
+  assert.deepEqual(JSON.parse(JSON.stringify(resoudre({ tauxFeuille: 18, tauxDerive: 25, toutesMarket: false, isKool: false }))), { taux: 18, source: 'feuille' }, 'feuille prioritaire');
+  assert.deepEqual(JSON.parse(JSON.stringify(resoudre({ tauxFeuille: null, tauxDerive: 25, toutesMarket: false, isKool: false }))), { taux: 25, source: 'derive' }, 'dérivé si pas de feuille');
+  assert.deepEqual(JSON.parse(JSON.stringify(resoudre({ tauxFeuille: null, tauxDerive: null, toutesMarket: true, isKool: false }))), { taux: 5, source: 'market' }, 'Market 5 % en dernier recours');
+  assert.deepEqual(JSON.parse(JSON.stringify(resoudre({ tauxFeuille: null, tauxDerive: null, toutesMarket: false, isKool: false }))), { taux: null, source: null }, 'inconnu');
+  // Kool : pas de dérivation (commandes sans montant commission).
+  assert.deepEqual(JSON.parse(JSON.stringify(resoudre({ tauxFeuille: null, tauxDerive: 25, toutesMarket: false, isKool: true }))), { taux: null, source: null }, 'Kool sans feuille = inconnu');
+  assert.deepEqual(JSON.parse(JSON.stringify(resoudre({ tauxFeuille: 27.37, tauxDerive: null, toutesMarket: false, isKool: true }))), { taux: 27.37, source: 'feuille' }, 'Kool feuille');
+  // Agrégation des sommes CA / CA restaurant (livrées, base > 0, CA >= 0).
+  const cmd = (resto, livree, ca, caResto) => ({ resto, am: 'Omar Beldi', area: 'Tunis', livree, foodItem: '[Pizza{1}]', itemTotal: 20, market: false, ca, caResto });
+  const restos = agreger([
+    cmd('Resto Dérivé', true, 5, 20),
+    cmd('Resto Dérivé', true, 5, 20),
+    cmd('Resto Dérivé', false, 100, 100),
+    cmd('Resto Dérivé', true, -3, 20),
+    cmd('Resto Dérivé', true, 5, 0),
+    cmd('Resto Dérivé', true, 20, 20),
+    cmd('Resto Zéro CA', true, 0, 20)
+  ]);
+  const derive = restos.find((r) => r.nom === 'Resto Dérivé');
+  assert.ok(derive, 'Resto Dérivé absent');
+  assert.equal(derive.sommeCA, 10, 'somme CA (annulée/anomalies exclues)');
+  assert.equal(derive.sommeCaResto, 40, 'somme CA restaurant');
+  assert.equal(derive.nbCommandesCommission, 2, 'commandes retenues pour le taux');
+  assert.equal(tauxDerive(derive.sommeCA, derive.sommeCaResto), 25, 'taux dérivé agrégé 25 %');
+  const zeroCa = restos.find((r) => r.nom === 'Resto Zéro CA');
+  assert.equal(tauxDerive(zeroCa.sommeCA, zeroCa.sommeCaResto), null, 'CA 0 = taux inconnu');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
@@ -4850,12 +4940,30 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
     r[TARGET_HEADERS_TEST.indexOf('Food Item')] = foodItem;
     return r;
   };
+  // Restaurant SANS taux feuille mais avec CA par commande : le taux doit
+  // être dérivé des commandes (CA 5 / CA restaurant 20 = 25 %).
+  const calcRowDerive = (date, oid) => {
+    const r = new Array(TARGET_HEADERS_TEST.length).fill('');
+    r[TARGET_HEADERS_TEST.indexOf('order day')] = date;
+    r[TARGET_HEADERS_TEST.indexOf('order id')] = oid;
+    r[TARGET_HEADERS_TEST.indexOf('restaurant name')] = 'Resto Dérivé';
+    r[TARGET_HEADERS_TEST.indexOf('services')] = 'Food';
+    r[TARGET_HEADERS_TEST.indexOf('status')] = 'Delivered';
+    r[TARGET_HEADERS_TEST.indexOf('item total')] = 20;
+    r[TARGET_HEADERS_TEST.indexOf('Total Food')] = 20;
+    r[TARGET_HEADERS_TEST.indexOf("chiffre d'affaire restaurant")] = 20;
+    r[TARGET_HEADERS_TEST.indexOf('CA')] = 5;
+    r[TARGET_HEADERS_TEST.indexOf('Food Item')] = '[Burger{1}]';
+    return r;
+  };
   const dataAoa = [TARGET_HEADERS_TEST.slice(),
     calcRow('16/11/2026', 'YAF-4001', '[Pizza{2}]', 40),
     calcRow('16/11/2026', 'YAF-4002', '[Pizza{1}]', 20),
     calcRow('17/11/2026', 'YAF-4003', '[Pizza{1}],[Coca{1}]', 25),
     calcRow('17/11/2026', 'YAF-4004', '[Coca{3}]', 9),
-    calcRow('18/11/2026', 'YAF-4005', '[Tacos{1}]', 15)
+    calcRow('18/11/2026', 'YAF-4005', '[Tacos{1}]', 15),
+    calcRowDerive('18/11/2026', 'YAF-4006'),
+    calcRowDerive('18/11/2026', 'YAF-4007')
   ];
   const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp-calc.xlsx');
   w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
@@ -4881,6 +4989,32 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.ok(body30.includes('2.80'), 'participation max -30 % absente');
   assert.ok(body30.includes('3.20'), 'part restaurant -30 % absente');
   assert.ok(body30.includes('16.00'), 'Bogof part restaurant absente');
+  // Participation en % : max proposé Pizza = 20 % x 0,70 = 14,00 %.
+  assert.ok(body30.includes('14.00 %'), 'participation max proposée % absente');
+
+  // Participation manuelle 15 % (> max 14 %) : plateforme 3,00,
+  // restaurant 3,00, net plateforme négatif -0,20 affiché, pas bloqué.
+  w.yassirCalcSetPartManuelle('15');
+  const bodyManuel = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyManuel.includes('15.00 %'), 'participation choisie manuelle % absente');
+  assert.ok(bodyManuel.includes('3.00'), 'participation manuelle TND absente');
+  assert.ok(bodyManuel.includes('-0.20'), 'net plateforme négatif absent');
+  // Reset : retour au max proposé, champ vidé.
+  w.document.getElementById('calcPartManuelleInput').value = '15';
+  w.yassirCalcResetPartManuelle();
+  assert.equal(w.document.getElementById('calcPartManuelleInput').value, '', 'champ manuel non vidé au reset');
+  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('2.80'), 'retour au max proposé absent');
+
+  // Restaurant sans taux feuille : commission dérivée des commandes
+  // (25 %, libellée), Burger prix 20, participation max -30 % = 3,50.
+  w.yassirCalcSelectResto('resto dérivé');
+  const detailDerive = w.document.getElementById('calcRestoDetail').textContent;
+  assert.ok(detailDerive.includes('25.00 %'), 'taux dérivé 25 % absent : ' + detailDerive);
+  assert.ok(detailDerive.includes('dérivé'), 'source dérivée non libellée');
+  const bodyDerive = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyDerive.includes('Burger'), 'Burger absent du top 5 dérivé');
+  assert.ok(bodyDerive.includes('3.50'), 'participation max restaurant dérivé absente');
+  w.yassirCalcSelectResto('resto calc');
 
   // Bouton -50 % : remise 10, commission 2 (20 % x 10 net), participation 2, restaurant 8.
   w.yassirCalcSetRemise(50);
@@ -4897,12 +5031,19 @@ test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async
   assert.ok(bodyTous.includes('Resto Calc'), 'Resto Calc absent de la vue tous');
   assert.ok(bodyTous.includes('Pizza'), 'Pizza absente de la vue tous');
 
-  // Export (vue tous filtrée, -50 %) : ligne Pizza participation max = 2.
+  // Export (vue tous filtrée, -50 %) : ligne Pizza participation max = 2,
+  // colonnes % (max proposé / choisie) et source commission incluses.
   const exp = w.yassirCalcConstruireExport();
   assert.ok(exp && exp.rows.length >= 3, 'export calculateur vide');
-  const pizzaRow = exp.rows.find((r) => r[5] === 'Pizza' && r[2] === 'Resto Calc');
+  assert.ok(exp.headers.includes('Participation max proposée %'), 'export sans colonne max %');
+  assert.ok(exp.headers.includes('Participation choisie %'), 'export sans colonne choisie %');
+  assert.ok(exp.headers.includes('Bogof participation max proposée %'), 'export sans colonne Bogof max %');
+  const pizzaRow = exp.rows.find((r) => r[6] === 'Pizza' && r[2] === 'Resto Calc');
   assert.ok(pizzaRow, 'ligne Pizza absente de l’export');
-  assert.equal(pizzaRow[7], 20, 'export prix propre Pizza');
-  assert.equal(pizzaRow[11], 2, 'export participation max Pizza à -50 %');
+  assert.equal(pizzaRow[4], 'feuille', 'export source commission');
+  assert.equal(pizzaRow[8], 20, 'export prix propre Pizza');
+  assert.equal(pizzaRow[12], 10, 'export participation max proposée % à -50 %');
+  assert.equal(pizzaRow[13], 10, 'export participation choisie % (max par défaut)');
+  assert.equal(pizzaRow[14], 2, 'export participation plateforme Pizza à -50 %');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });

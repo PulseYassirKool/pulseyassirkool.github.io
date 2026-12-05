@@ -35,10 +35,29 @@
          (sinon Unit price). Les lignes « Buy 1 Get 1 Free » comptent dans
          les quantités (unités sorties), comme le Top de l'Analyse Restaurant.
 
+         Participation en % (correctif 2026-12-05, demande proprio) : la
+         participation se négocie en POINTS du prix propre, comme la feuille
+         « Offre Participation » (participation % + part restaurant % =
+         remise %). Le calculateur PROPOSE le max % par article
+         (= taux commission x (1 - remise %), plafonné à la remise) et le
+         proprio peut saisir une participation % MANUELLE globale (champ
+         vide = max proposé par article ; valeur saisie = appliquée partout,
+         plafonnée à la remise, aussi au Bogof ; net plateforme négatif
+         affiché en rouge si le choix dépasse le max, jamais bloqué).
+
+         Commission pour TOUS les restaurants (correctif 2026-12-05) : la
+         feuille Commissions ne contient que les taux personnalisés
+         (~205 restaurants Yassir) ; les autres affichaient « — » alors que
+         chaque commande porte son CA. Taux effectif dérivé des commandes
+         livrées de la période : somme(CA) / somme(chiffre d'affaire
+         restaurant), colonnes calculées par le moteur (même base que le
+         CA du site). Priorité : taux feuille > taux dérivé commandes >
+         Market Yassir 5 % > inconnu. Kool : les commandes ne portent
+         aucun montant de commission (CA moteur = 0 sans taux feuille),
+         pas de dérivation possible, taux feuille uniquement.
+
          Règle d'affichage : prix propre ou commission inconnu = « — » et
-         aucun montant calculé (jamais un faux 0). Market Yassir sans taux
-         personnalisé : commission fixe 5 % (règle moteur 2026-11-29),
-         libellée « (Market) ».
+         aucun montant calculé (jamais un faux 0).
          ======================================================================== */
 
       var CALCULATEUR_REMISES_PCT = [10, 15, 20, 25, 30, 35, 40, 45, 50];
@@ -156,11 +175,14 @@
 
       // Calcul de participation pour UN article.
       // prix : prix propre (TND) ; tauxCommission : % (ex. 20 pour 20 %) ;
-      // remisePct : % de remise de l'offre article (10..50).
-      // Retourne null si prix ou commission inconnu (rien n'est calculé).
+      // remisePct : % de remise de l'offre article (10..50) ;
+      // participationPctManuelle : participation % choisie par le proprio
+      // (points du prix propre), ou null/undefined = max proposé.
+      // Retourne null si prix ou commission inconnu (rien n'est calculé,
+      // la saisie manuelle ne ressuscite jamais une ligne manquante).
       // Montants arrondis à 2 décimales, dérivés des composantes arrondies
       // pour que les sommes affichées tombent juste.
-      function calculateurParticipation(prix, tauxCommission, remisePct) {
+      function calculateurParticipation(prix, tauxCommission, remisePct, participationPctManuelle) {
         var p = Number(prix);
         var taux = Number(tauxCommission);
         var remise = Number(remisePct);
@@ -168,19 +190,45 @@
         if (tauxCommission === null || tauxCommission === undefined || !isFinite(taux) || taux < 0) return null;
         if (!isFinite(remise) || remise < 0 || remise > 100) return null;
 
+        var manuelle = null;
+        if (participationPctManuelle !== null && participationPctManuelle !== undefined && participationPctManuelle !== '') {
+          var manuelleNum = Number(participationPctManuelle);
+          if (isFinite(manuelleNum)) manuelle = Math.max(0, Math.min(100, manuelleNum));
+        }
+
         var d = remise / 100;
         var montantRemise = calculateurArrondir2(p * d);
         // Commission réellement gagnée : taux x prix NET après remise
         // (base « chiffre d'affaire restaurant » du moteur).
         var commission = calculateurArrondir2((taux / 100) * p * (1 - d));
-        var partPlateforme = Math.min(commission, montantRemise);
+        // Max proposé en % (points du prix propre) : commission / prix,
+        // plafonné à la remise (participation % + restaurant % = remise %).
+        var participationMaxPct = calculateurArrondir2(Math.min(taux * (1 - d), remise));
+        var participationDemandeePct = manuelle === null ? participationMaxPct : calculateurArrondir2(manuelle);
+        // Effectif plafonné à la remise : la plateforme ne finance jamais
+        // plus que la remise elle-même.
+        var participationPct = calculateurArrondir2(Math.min(participationDemandeePct, remise));
+        // Au max proposé, montant = commission plafonnée (exact, comme
+        // avant) ; en manuel, montant = % choisi x prix, plafonné remise.
+        var partPlateforme = manuelle === null
+          ? Math.min(commission, montantRemise)
+          : calculateurArrondir2(Math.min((participationPct / 100) * p, montantRemise));
         var partRestaurant = calculateurArrondir2(montantRemise - partPlateforme);
         var restoRecoit = calculateurArrondir2(p * (1 - d) - commission + partPlateforme);
+        // Peut être négatif si le choix manuel dépasse le max : affiché
+        // honnêtement (rouge), jamais bloqué.
         var plateformeNet = calculateurArrondir2(commission - partPlateforme);
 
         // Bogof : article payé au prix plein, 2ème offert (valeur = prix).
+        // Max proposé % = taux de commission (plafonné à 100 % du prix) ;
+        // la même saisie manuelle % s'applique, plafonnée au prix.
         var commissionBogof = calculateurArrondir2((taux / 100) * p);
-        var partPlateformeBogof = Math.min(commissionBogof, calculateurArrondir2(p));
+        var bogofMaxPct = calculateurArrondir2(Math.min(taux, 100));
+        var bogofDemandeePct = manuelle === null ? bogofMaxPct : calculateurArrondir2(manuelle);
+        var bogofPct = calculateurArrondir2(Math.min(bogofDemandeePct, 100));
+        var partPlateformeBogof = manuelle === null
+          ? Math.min(commissionBogof, calculateurArrondir2(p))
+          : calculateurArrondir2(Math.min((bogofPct / 100) * p, p));
         var partRestaurantBogof = calculateurArrondir2(p - partPlateformeBogof);
         var restoRecoitBogof = calculateurArrondir2(p - commissionBogof + partPlateformeBogof);
         var plateformeNetBogof = calculateurArrondir2(commissionBogof - partPlateformeBogof);
@@ -191,18 +239,58 @@
           remisePct: remise,
           montantRemise: montantRemise,
           commission: commission,
+          participationMaxPct: participationMaxPct,
+          participationDemandeePct: participationDemandeePct,
+          participationPct: participationPct,
+          partRestaurantPct: calculateurArrondir2(remise - participationPct),
           partPlateforme: partPlateforme,
           partRestaurant: partRestaurant,
           restoRecoit: restoRecoit,
           plateformeNet: plateformeNet,
           bogof: {
             commission: commissionBogof,
+            participationMaxPct: bogofMaxPct,
+            participationDemandeePct: bogofDemandeePct,
+            participationPct: bogofPct,
+            partRestaurantPct: calculateurArrondir2(100 - bogofPct),
             partPlateforme: partPlateformeBogof,
             partRestaurant: partRestaurantBogof,
             restoRecoit: restoRecoitBogof,
             plateformeNet: plateformeNetBogof
           }
         };
+      }
+
+      // Taux de commission effectif dérivé des commandes livrées :
+      // somme(CA) / somme(chiffre d'affaire restaurant) x 100.
+      // Inconnu (null) si base nulle/négative ou CA total <= 0 (impossible
+      // de distinguer un vrai 0 % d'une donnée absente). Plafonné à 60 %
+      // (au-delà = donnée corrompue, pas un taux négocié).
+      var CALCULATEUR_TAUX_DERIVE_MAX = 60;
+      function calculateurTauxDerive(sommeCA, sommeCaResto) {
+        var ca = Number(sommeCA);
+        var base = Number(sommeCaResto);
+        if (!isFinite(ca) || !isFinite(base) || base <= 0 || ca <= 0) return null;
+        var taux = (ca / base) * 100;
+        if (!isFinite(taux) || taux <= 0) return null;
+        return calculateurArrondir2(Math.min(taux, CALCULATEUR_TAUX_DERIVE_MAX));
+      }
+
+      // Résolution du taux de commission d'un restaurant.
+      // Priorité : taux feuille Commissions (négocié) > taux dérivé des
+      // commandes (Yassir uniquement) > Market Yassir 5 % > inconnu.
+      function calculateurResoudreTauxCommission(opts) {
+        var o = opts || {};
+        var tauxFeuille = (o.tauxFeuille === null || o.tauxFeuille === undefined) ? null : Number(o.tauxFeuille);
+        if (tauxFeuille !== null && isFinite(tauxFeuille) && tauxFeuille >= 0) {
+          return { taux: tauxFeuille, source: 'feuille' };
+        }
+        var tauxDerive = (o.tauxDerive === null || o.tauxDerive === undefined) ? null : Number(o.tauxDerive);
+        if (!o.isKool && tauxDerive !== null && isFinite(tauxDerive) && tauxDerive > 0) {
+          return { taux: tauxDerive, source: 'derive' };
+        }
+        if (!o.isKool && o.toutesMarket) return { taux: 5, source: 'market' };
+        return { taux: null, source: null };
       }
 
       // Agrégation commune : construit la structure restaurant/articles.
@@ -217,6 +305,11 @@
           commandesLivrees: 0,
           commandesMarket: 0,
           commandesFood: 0,
+          // Sommes pour le taux de commission dérivé (commandes livrées,
+          // base chiffre d'affaire restaurant > 0 et CA >= 0 uniquement).
+          sommeCA: 0,
+          sommeCaResto: 0,
+          nbCommandesCommission: 0,
           articlesParCle: new Map()
         };
       }
@@ -262,6 +355,9 @@
             area: resto.area,
             commandesLivrees: resto.commandesLivrees,
             toutesMarket: resto.commandesMarket > 0 && resto.commandesFood === 0,
+            sommeCA: resto.sommeCA,
+            sommeCaResto: resto.sommeCaResto,
+            nbCommandesCommission: resto.nbCommandesCommission,
             articles: Array.from(resto.articlesParCle.values())
           };
         }).filter(function (resto) { return resto.articles.length > 0; });
@@ -273,10 +369,13 @@
       }
 
       // Agrégation Yassir depuis des commandes normalisées :
-      // [{ resto, am, area, livree, foodItem, itemTotal, market }]
+      // [{ resto, am, area, livree, foodItem, itemTotal, market, ca, caResto }]
       // Quantités : toutes les commandes livrées. Prix observés : seulement
       // les commandes livrées à UN seul type d'article (item total BRUT /
-      // quantité = prix propre, valide même avec remise).
+      // quantité = prix propre, valide même avec remise). Sommes CA / CA
+      // restaurant (colonnes calculées par le moteur) pour le taux dérivé :
+      // commandes livrées à base > 0 et CA >= 0 uniquement (les anomalies
+      // remboursement/base négative ne doivent pas fausser le taux).
       function calculateurAgregerYassir(commandes) {
         var parCle = new Map();
         (Array.isArray(commandes) ? commandes : []).forEach(function (cmd) {
@@ -285,6 +384,16 @@
           if (!resto) return;
           resto.commandesLivrees += 1;
           if (cmd.market) resto.commandesMarket += 1; else resto.commandesFood += 1;
+          var caCmd = Number(cmd.ca);
+          var caRestoCmd = Number(cmd.caResto);
+          // CA >= base exclu : commission de 100 % impossible, c'est le
+          // repli moteur quand « amount to restaurant » est absent
+          // (CA = CA restaurant) — l'inclure gonflerait le taux dérivé.
+          if (isFinite(caCmd) && isFinite(caRestoCmd) && caRestoCmd > 0 && caCmd >= 0 && caCmd < caRestoCmd) {
+            resto.sommeCA += caCmd;
+            resto.sommeCaResto += caRestoCmd;
+            resto.nbCommandesCommission += 1;
+          }
           var items = calculateurParseFoodItem(cmd.foodItem);
           items.forEach(function (it) {
             var article = calculateurToucherArticle(resto, it.name);
@@ -363,12 +472,16 @@
       window.yassirCalcAgregerYassir = calculateurAgregerYassir;
       window.yassirCalcAgregerKool = calculateurAgregerKool;
       window.yassirCalcTop5 = calculateurTop5;
+      window.yassirCalcTauxDerive = calculateurTauxDerive;
+      window.yassirCalcResoudreTauxCommission = calculateurResoudreTauxCommission;
 
       /* ========================================================================
          Adaptateur état du site -> données du calculateur
          ======================================================================== */
       var _calculateurCache = { key: '', restos: [], note: '' };
       var calcRemisePct = 30;
+      // Participation % manuelle globale : null = max proposé par article.
+      var calcPartManuellePct = null;
       var calcViewMode = 'recherche';
       var calcSelectedRestoCle = '';
       var calcFilterQuery = '';
@@ -377,24 +490,36 @@
 
       function calculateurTauxCommission(resto, isKool) {
         var map = state.customCommissions || {};
+        var tauxFeuille = null;
         if (Object.prototype.hasOwnProperty.call(map, resto.cleBrute)) {
-          return { taux: Number(map[resto.cleBrute]), source: 'feuille' };
+          tauxFeuille = Number(map[resto.cleBrute]);
+        } else if (Object.prototype.hasOwnProperty.call(map, resto.cle)) {
+          tauxFeuille = Number(map[resto.cle]);
         }
-        if (Object.prototype.hasOwnProperty.call(map, resto.cle)) {
-          return { taux: Number(map[resto.cle]), source: 'feuille' };
-        }
-        // Market Yassir sans taux personnalisé : 5 % fixe (règle moteur).
-        if (!isKool && resto.toutesMarket) return { taux: 5, source: 'market' };
-        return { taux: null, source: null };
+        // Taux effectif dérivé des commandes livrées de la période
+        // (Yassir uniquement : Kool ne porte pas de montant commission).
+        var tauxDerive = isKool ? null : calculateurTauxDerive(resto.sommeCA, resto.sommeCaResto);
+        return calculateurResoudreTauxCommission({
+          tauxFeuille: tauxFeuille,
+          tauxDerive: tauxDerive,
+          toutesMarket: resto.toutesMarket,
+          isKool: isKool
+        });
       }
 
       function calculateurCollecterRestos() {
         var isKool = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+        // Clé : révision moteur (données + période), marque, périmètre AM /
+        // polygone, volumes, commissions feuille, détails Kool, bornes de
+        // période explicites (le taux dérivé dépend des commandes de la
+        // période). La participation manuelle % n'y entre pas : elle ne
+        // change que le rendu, pas l'agrégation.
         var cacheKey = String(state._calcRevision || 0) + '|' + (isKool ? 'kool' : 'yassir') + '|' +
           getEffectiveAmFilter() + '|' + getPolygonFilterKey() + '|' +
           state.marketRows.length + '|' + state.foodRows.length + '|' +
           Object.keys(state.customCommissions || {}).length + '|' +
-          (window.koolOrderItemsRawCount || 0);
+          (window.koolOrderItemsRawCount || 0) + '|' +
+          String(state.dateStart || '') + '|' + String(state.dateEnd || '');
         if (_calculateurCache.key === cacheKey) return _calculateurCache;
 
         var idxResto = TARGET_HEADERS.indexOf('restaurant name');
@@ -403,6 +528,11 @@
         var idxFoodItem = TARGET_HEADERS.indexOf('Food Item');
         var idxItemTotal = TARGET_HEADERS.indexOf('item total');
         var idxOrderId = TARGET_HEADERS.indexOf('order id');
+        // Colonnes calculées par le moteur (10-moteur-principal.js) :
+        // CA = commission plateforme de la commande, chiffre d'affaire
+        // restaurant = base de cette commission.
+        var idxCA = TARGET_HEADERS.indexOf('CA');
+        var idxCaResto = TARGET_HEADERS.indexOf("chiffre d'affaire restaurant");
 
         var marketSet = new Set(state.marketRows);
         var records = filtrerParPolygoneSelectionne(
@@ -422,7 +552,9 @@
               livree: estCommandeLivree(rec.cells[idxStatus]),
               foodItem: rec.cells[idxFoodItem],
               itemTotal: purgerNombre(rec.cells[idxItemTotal]),
-              market: marketSet.has(rec)
+              market: marketSet.has(rec),
+              ca: purgerNombre(rec.cells[idxCA]),
+              caResto: purgerNombre(rec.cells[idxCaResto])
             };
           });
           restos = calculateurAgregerYassir(commandes);
@@ -487,19 +619,32 @@
         return Number(valeur || 0).toLocaleString('fr-FR');
       }
 
+      function fmtCalcPct(valeur) {
+        if (valeur === null || valeur === undefined || !isFinite(Number(valeur))) return '—';
+        return Number(valeur).toFixed(2) + ' %';
+      }
+
       function fmtCalcCommission(resto) {
         if (!resto.commission || resto.commission.taux === null) return '—';
         var libelle = Number(resto.commission.taux).toFixed(2) + ' %';
-        if (resto.commission.source === 'market') libelle += ' (Market)';
+        if (resto.commission.source === 'feuille') libelle += ' (feuille)';
+        else if (resto.commission.source === 'derive') libelle += ' (dérivé commandes)';
+        else if (resto.commission.source === 'market') libelle += ' (Market)';
         return libelle;
       }
 
       // Une ligne article du tableau (partagée recherche / tous).
+      // Colonnes % : max proposé, choix effectif (manuel ou max), Bogof
+      // max. Net plateforme négatif (choix manuel au-delà du max) en rouge.
       function calculateurLigneArticleHtml(resto, article, rang) {
-        var calc = calculateurParticipation(article.prix, resto.commission ? resto.commission.taux : null, calcRemisePct);
+        var calc = calculateurParticipation(article.prix, resto.commission ? resto.commission.taux : null, calcRemisePct, calcPartManuellePct);
         var tdNum = 'px-3 py-2 whitespace-nowrap text-right font-mono';
         var tdNumFort = 'px-3 py-2 whitespace-nowrap text-right font-mono font-bold text-[#6C2BD9] bg-[#F3EBFF]/50';
         var tdNumResto = 'px-3 py-2 whitespace-nowrap text-right font-mono font-semibold text-[#00897B]';
+        var tdNet = tdNum;
+        if (calc && calc.plateformeNet < 0) tdNet = tdNum + ' font-bold text-red-600 bg-red-50';
+        var tdChoix = tdNumFort;
+        if (calc && calcPartManuellePct !== null) tdChoix = tdNumFort + ' ring-1 ring-inset ring-[#FF2A6D]/40';
         return '<tr class="hover:bg-[#F3EBFF]/40 transition-colors">' +
           '<td class="px-3 py-2 text-slate-400 font-mono bg-slate-50 border-r border-slate-100">' + Number(rang) + '</td>' +
           '<td class="px-3 py-2 font-semibold text-[#1A1A2E]">' + escapeHtml(article.nom) + '</td>' +
@@ -507,10 +652,13 @@
           '<td class="' + tdNum + ' font-bold">' + fmtCalcMontant(article.prix) + '</td>' +
           '<td class="' + tdNum + ' text-[#FF2A6D]">' + fmtCalcMontant(calc ? calc.montantRemise : null) + '</td>' +
           '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.commission : null) + '</td>' +
+          '<td class="' + tdNum + '">' + fmtCalcPct(calc ? calc.participationMaxPct : null) + '</td>' +
+          '<td class="' + tdChoix + '">' + fmtCalcPct(calc ? calc.participationPct : null) + '</td>' +
           '<td class="' + tdNumFort + '">' + fmtCalcMontant(calc ? calc.partPlateforme : null) + '</td>' +
           '<td class="' + tdNumResto + '">' + fmtCalcMontant(calc ? calc.partRestaurant : null) + '</td>' +
           '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.restoRecoit : null) + '</td>' +
-          '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.plateformeNet : null) + '</td>' +
+          '<td class="' + tdNet + '">' + fmtCalcMontant(calc ? calc.plateformeNet : null) + '</td>' +
+          '<td class="' + tdNum + '">' + fmtCalcPct(calc ? calc.bogof.participationMaxPct : null) + '</td>' +
           '<td class="' + tdNumFort + '">' + fmtCalcMontant(calc ? calc.bogof.partPlateforme : null) + '</td>' +
           '<td class="' + tdNumResto + '">' + fmtCalcMontant(calc ? calc.bogof.partRestaurant : null) + '</td>' +
           '</tr>';
@@ -521,7 +669,7 @@
           ' • Commission ' + fmtCalcCommission(resto) +
           ' • ' + fmtCalcQuantite(resto.commandesLivrees) + ' commande(s) livrée(s)';
         return '<tr class="bg-[#F3EBFF]">' +
-          '<td colspan="12" class="px-3 py-2">' +
+          '<td colspan="15" class="px-3 py-2">' +
           '<span class="font-extrabold text-[#1A1A2E]">' + escapeHtml(resto.nom) + '</span>' +
           '<span class="text-slate-500"> — ' + escapeHtml(meta) + '</span>' +
           '</td></tr>';
@@ -532,7 +680,7 @@
           return calculateurLigneArticleHtml(resto, article, idx + 1);
         }).join('');
         if (!lignes) {
-          lignes = '<tr><td colspan="12" class="px-4 py-6 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
+          lignes = '<tr><td colspan="15" class="px-4 py-6 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
         }
         return calculateurEnteteRestoHtml(resto) + lignes;
       }
@@ -584,6 +732,7 @@
           label.textContent = 'Marque : ' + (isKool ? 'Kool' : 'Yassir') +
             ' • Période : ' + periode +
             ' • Remise article : -' + calcRemisePct + ' %' +
+            ' • Participation : ' + (calcPartManuellePct === null ? 'max proposé par article' : 'manuelle ' + Number(calcPartManuellePct).toFixed(2) + ' %') +
             ' • Périmètre : ' + (filtreAm === 'ALL' ? 'tous les portefeuilles' : filtreAm);
         }
 
@@ -672,7 +821,7 @@
           '<p class="text-xs text-slate-500 mt-1">' + escapeHtml(meta) + '</p>';
 
         if (selected.top5.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="12" class="px-4 py-8 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="15" class="px-4 py-8 text-center text-slate-400">Aucun article vendu sur la période.</td></tr>';
           return;
         }
         tbody.innerHTML = selected.top5.map(function (article, idx) {
@@ -691,7 +840,7 @@
         var pageRestos = filtres.slice(startIdx, startIdx + CALCULATEUR_PAGE_SIZE);
 
         if (pageRestos.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="12" class="px-4 py-10 text-center text-slate-400">Aucun restaurant trouvé pour ce filtre.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="15" class="px-4 py-10 text-center text-slate-400">Aucun restaurant trouvé pour ce filtre.</td></tr>';
         } else {
           tbody.innerHTML = pageRestos.map(function (resto) {
             return calculateurBlocRestoHtml(resto);
@@ -765,24 +914,31 @@
         if (cible.length === 0) return null;
 
         var headers = [
-          'Portefeuille AM', 'Area', 'Restaurant', 'Commission %', 'Rang', 'Article',
+          'Portefeuille AM', 'Area', 'Restaurant', 'Commission %', 'Source commission',
+          'Rang', 'Article',
           'Quantité vendue (période)', 'Prix propre (TND)', 'Remise %',
           'Montant remise (TND)', 'Commission plateforme (TND)',
-          'Participation max plateforme (TND)', 'Part restaurant (TND)',
+          'Participation max proposée %', 'Participation choisie %',
+          'Participation plateforme (TND)', 'Part restaurant %', 'Part restaurant (TND)',
           'Restaurant reçoit (TND)', 'Net plateforme (TND)',
-          'Bogof participation max (TND)', 'Bogof part restaurant (TND)',
-          'Bogof restaurant reçoit (TND)'
+          'Bogof participation max proposée %', 'Bogof participation choisie %',
+          'Bogof participation plateforme (TND)', 'Bogof part restaurant %',
+          'Bogof part restaurant (TND)',
+          'Bogof restaurant reçoit (TND)', 'Bogof net plateforme (TND)'
         ];
+        var sourceLibelle = { feuille: 'feuille', derive: 'dérivé commandes', market: 'Market' };
         var rows = [];
         cible.forEach(function (resto) {
           var taux = resto.commission ? resto.commission.taux : null;
+          var source = resto.commission && resto.commission.source ? (sourceLibelle[resto.commission.source] || '') : '';
           resto.top5.forEach(function (article, idx) {
-            var calc = calculateurParticipation(article.prix, taux, calcRemisePct);
+            var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct);
             rows.push([
               resto.am,
               resto.area || '',
               resto.nom,
               taux === null ? '' : Number(taux),
+              source,
               idx + 1,
               article.nom,
               article.quantite,
@@ -790,13 +946,20 @@
               calcRemisePct,
               calc ? calc.montantRemise : '',
               calc ? calc.commission : '',
+              calc ? calc.participationMaxPct : '',
+              calc ? calc.participationPct : '',
               calc ? calc.partPlateforme : '',
+              calc ? calc.partRestaurantPct : '',
               calc ? calc.partRestaurant : '',
               calc ? calc.restoRecoit : '',
               calc ? calc.plateformeNet : '',
+              calc ? calc.bogof.participationMaxPct : '',
+              calc ? calc.bogof.participationPct : '',
               calc ? calc.bogof.partPlateforme : '',
+              calc ? calc.bogof.partRestaurantPct : '',
               calc ? calc.bogof.partRestaurant : '',
-              calc ? calc.bogof.restoRecoit : ''
+              calc ? calc.bogof.restoRecoit : '',
+              calc ? calc.bogof.plateformeNet : ''
             ]);
           });
         });
@@ -832,6 +995,28 @@
         var valeur = parseInt(pct, 10);
         if (CALCULATEUR_REMISES_PCT.indexOf(valeur) === -1) return;
         calcRemisePct = valeur;
+        renderCalculateurPanel();
+      };
+
+      // Participation % manuelle globale. Champ vide / invalide = retour
+      // au max proposé par article. Valeur bornée 0..50 (le plafond à la
+      // remise s'applique ligne par ligne). Le champ n'est jamais réécrit
+      // pendant la saisie ; seul le bouton reset le vide.
+      window.yassirCalcSetPartManuelle = function (val) {
+        var txt = String(val === null || val === undefined ? '' : val).trim().replace(',', '.');
+        if (!txt) {
+          calcPartManuellePct = null;
+        } else {
+          var num = Number(txt);
+          calcPartManuellePct = isFinite(num) ? Math.max(0, Math.min(50, num)) : null;
+        }
+        renderCalculateurPanel();
+      };
+
+      window.yassirCalcResetPartManuelle = function () {
+        calcPartManuellePct = null;
+        var input = document.getElementById('calcPartManuelleInput');
+        if (input) input.value = '';
         renderCalculateurPanel();
       };
 
