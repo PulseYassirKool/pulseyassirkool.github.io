@@ -276,6 +276,11 @@
             return [it.am, it.area, it.resto, it.totalOffres, it.remiseTnd, it.partRestoTnd, it.partPlateformeTnd];
           }));
           fileName = 'Participation_' + viewLbl + '_' + suffix + '.csv';
+        } else if (state.activeTab === 'calculateur') {
+          var calcExp = (typeof window.yassirCalcConstruireExport === 'function') ? window.yassirCalcConstruireExport() : null;
+          if (!calcExp || calcExp.rows.length === 0) return;
+          aoa = [calcExp.headers].concat(calcExp.rows);
+          fileName = calcExp.fileName.replace(/\.xlsx$/, '.csv');
         }
 
         // Correctif 2026-11-30 : les onglets sans export CSV (ex. Global

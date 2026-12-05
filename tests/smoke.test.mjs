@@ -4681,3 +4681,228 @@ test('Garde-fou Bogof : une synchro Kool ne doit pas écraser les règles en cac
   assert.ok(w.yassirGetBogofRules().some(function (r) { return r.article === 'Sandwich A76'; }), 'règle Sandwich A76 perdue');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
+
+// ---- Calculateur participation (2026-12-05) : top 5 best sellers par
+// restaurant, prix propre sans offre, participation max plateforme =
+// commission gagnée (base nette, comme le CA du moteur), boutons % preset.
+// Fonctions pures exposées sur window (même motif que yassirParsePercentNumber).
+test('Calculateur : parsing Food Item ([Article{quantité}], multiples, malformés)', () => {
+  const w = boot();
+  const parse = w.yassirCalcParseFoodItem;
+  assert.ok(typeof parse === 'function', 'yassirCalcParseFoodItem non exposé');
+  const j = (x) => JSON.parse(JSON.stringify(x));
+  assert.deepEqual(j(parse('[Tacos Twister{1}]')), [{ name: 'Tacos Twister', qty: 1 }]);
+  assert.deepEqual(
+    j(parse('[Makloub Crevettes{1}],[Eau minérale 1L{1}],[Coca Zero{2}]')),
+    [{ name: 'Makloub Crevettes', qty: 1 }, { name: 'Eau minérale 1L', qty: 1 }, { name: 'Coca Zero', qty: 2 }]
+  );
+  // Virgule DANS le nom (entre crochets) : ne doit pas découper l'article.
+  assert.deepEqual(j(parse('[Pizza, grande{1}],[Coca{1}]')), [{ name: 'Pizza, grande', qty: 1 }, { name: 'Coca', qty: 1 }]);
+  // Doublons fusionnés.
+  assert.deepEqual(j(parse('[Pizza{1}],[Pizza{2}]')), [{ name: 'Pizza', qty: 3 }]);
+  // Malformés : jamais d'erreur, résultat vide ou repli raisonnable.
+  assert.deepEqual(j(parse('')), []);
+  assert.deepEqual(j(parse(null)), []);
+  assert.deepEqual(j(parse('n/a')), []);
+  assert.deepEqual(j(parse('[Pizza{0}]')), [], 'quantité 0 ignorée');
+  assert.deepEqual(j(parse('[Pizza]')), [{ name: 'Pizza', qty: 1 }], 'crochets sans quantité = 1');
+  assert.deepEqual(j(parse('2 x Burger, Frites (3)')), [{ name: 'Burger', qty: 2 }, { name: 'Frites', qty: 3 }], 'format repli');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Calculateur : prix propre (mode, sinon médiane, inconnu = null)', () => {
+  const w = boot();
+  const prix = w.yassirCalcPrixPropre;
+  assert.ok(typeof prix === 'function', 'yassirCalcPrixPropre non exposé');
+  assert.equal(prix([10, 10, 12, 10, 15]), 10, 'mode');
+  assert.equal(prix([10, 12, 14]), 12, 'médiane (toutes distinctes)');
+  assert.equal(prix([10, 12]), 11, 'médiane paire');
+  assert.equal(prix([8.5]), 8.5, 'une seule observation');
+  assert.equal(prix([]), null, 'aucune observation = null (jamais 0)');
+  assert.equal(prix(null), null);
+  assert.equal(prix([0, -5, 99999, 20, 20]), 20, 'valeurs corrompues filtrées');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Calculateur : participation article + Bogof (base nette, plafond remise, manquants = null)', () => {
+  const w = boot();
+  const calc = w.yassirCalcParticipation;
+  assert.ok(typeof calc === 'function', 'yassirCalcParticipation non exposé');
+  // Prix 20, commission 20 %, remise -30 % : remise 6, commission sur le
+  // NET (20 % x 14 = 2,80), participation max 2,80, restaurant 3,20,
+  // restaurant reçoit le prix net 14, plateforme net 0.
+  const c = calc(20, 20, 30);
+  assert.equal(c.montantRemise, 6);
+  assert.equal(c.commission, 2.8, 'commission sur prix net après remise');
+  assert.equal(c.partPlateforme, 2.8, 'participation max = commission');
+  assert.equal(c.partRestaurant, 3.2);
+  assert.equal(c.restoRecoit, 14, 'restaurant reçoit le prix net');
+  assert.equal(c.plateformeNet, 0, 'plateforme ne perd pas');
+  // Bogof : commission sur l'article payé au prix plein (20 % x 20 = 4).
+  assert.equal(c.bogof.commission, 4);
+  assert.equal(c.bogof.partPlateforme, 4, 'Bogof participation max');
+  assert.equal(c.bogof.partRestaurant, 16, 'Bogof part restaurant = prix - participation');
+  assert.equal(c.bogof.restoRecoit, 20);
+  assert.equal(c.bogof.plateformeNet, 0);
+  // Plafond : taux 30 %, remise -10 % : commission 5,40 > remise 2,
+  // la plateforme finance toute la remise et garde un net positif.
+  const cap = calc(20, 30, 10);
+  assert.equal(cap.montantRemise, 2);
+  assert.equal(cap.commission, 5.4);
+  assert.equal(cap.partPlateforme, 2, 'participation plafonnée à la remise');
+  assert.equal(cap.partRestaurant, 0);
+  assert.equal(cap.plateformeNet, 3.4);
+  // Données manquantes : rien n'est calculé (null, jamais 0).
+  assert.equal(calc(null, 20, 30), null, 'prix inconnu');
+  assert.equal(calc(20, null, 30), null, 'commission inconnue');
+  assert.equal(calc(0, 20, 30), null, 'prix 0 = inconnu');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Calculateur : agrégation Yassir + top 5 (quantités livrées, prix commandes article unique)', () => {
+  const w = boot();
+  const agreger = w.yassirCalcAgregerYassir;
+  const top5 = w.yassirCalcTop5;
+  assert.ok(typeof agreger === 'function' && typeof top5 === 'function', 'fonctions calculateur non exposées');
+  const cmd = (resto, livree, foodItem, itemTotal) => ({ resto, am: 'Omar Beldi', area: 'Tunis', livree, foodItem, itemTotal, market: false });
+  const restos = agreger([
+    cmd('Resto Calc', true, '[Pizza{2}]', 40),
+    cmd('Resto Calc', true, '[Pizza{1}]', 20),
+    cmd('Resto Calc', true, '[Pizza{1}],[Coca{1}]', 25),
+    cmd('Resto Calc', true, '[Coca{3}]', 9),
+    cmd('Resto Calc', true, '[Tacos{1}]', 15),
+    cmd('Resto Calc', true, '[Burger{1}]', 18),
+    cmd('Resto Calc', true, '[Sandwich{1}]', 12),
+    cmd('Resto Calc', true, '[Salade{1}]', 10),
+    cmd('Resto Calc', true, '[Soupe{1}]', 8),
+    cmd('Resto Calc', false, '[Pizza{10}]', 200),
+    cmd('Resto Sans Prix', true, '[Plat{1}],[Extra{1}]', 30)
+  ]);
+  const restoCalc = restos.find((r) => r.nom === 'Resto Calc');
+  assert.ok(restoCalc, 'Resto Calc absent');
+  assert.equal(restoCalc.commandesLivrees, 9, 'commandes livrées (annulée exclue)');
+  const top = top5(restoCalc.articles);
+  assert.equal(top.length, 5, 'top 5 seulement');
+  // Quantités : Coca 4, Pizza 4 (annulée exclue), puis quantité 1 par ordre alphabétique.
+  // (Comparaison JSON : les tableaux jsdom n'ont pas le même prototype que Node.)
+  assert.equal(JSON.stringify(top.map((a) => a.nom + ':' + a.quantite)), JSON.stringify(['Coca:4', 'Pizza:4', 'Burger:1', 'Salade:1', 'Sandwich:1']));
+  // Prix propres : Pizza observé 20 (40/2 et 20/1, commande mixte exclue), Coca 3 (9/3).
+  assert.equal(top.find((a) => a.nom === 'Pizza').prix, 20, 'prix propre Pizza');
+  assert.equal(top.find((a) => a.nom === 'Coca').prix, 3, 'prix propre Coca');
+  // Restaurant sans commande article unique : prix inconnu (null).
+  const sansPrix = restos.find((r) => r.nom === 'Resto Sans Prix');
+  assert.ok(sansPrix, 'Resto Sans Prix absent');
+  assert.equal(top5(sansPrix.articles)[0].prix, null, 'prix inconnu sans commande article unique');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Calculateur : agrégation Kool depuis les lignes détails', () => {
+  const w = boot();
+  const agreger = w.yassirCalcAgregerKool;
+  const top5 = w.yassirCalcTop5;
+  assert.ok(typeof agreger === 'function', 'yassirCalcAgregerKool non exposé');
+  const ligne = (orderId, article, quantite, prixUnitaire) => ({ resto: 'Resto Kool Calc', am: 'Aziza Souli', area: 'Sfax', orderId, article, quantite, prixUnitaire });
+  const restos = agreger([
+    ligne('CMD-1', 'Pizza', 2, 25),
+    ligne('CMD-1', 'Coca', 1, 3),
+    ligne('CMD-2', 'Pizza', 1, 25),
+    ligne('CMD-2', 'Pizza', 1, 25),
+    ligne('CMD-3', 'Mystère', 5, null)
+  ]);
+  assert.equal(restos.length, 1);
+  assert.equal(restos[0].commandesLivrees, 3, 'commandes distinctes');
+  const top = top5(restos[0].articles);
+  assert.equal(top[0].nom, 'Mystère', 'quantité 5 en tête');
+  assert.equal(top[0].prix, null, 'prix inconnu = null');
+  assert.equal(top[1].nom, 'Pizza');
+  assert.equal(top[1].quantite, 4);
+  assert.equal(top[1].prix, 25, 'prix propre Kool (Original Price)');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+test('Calculateur UI Yassir : onglet, top 5, boutons %, vue tous, export', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+
+  const makeXlsxFile = (aoa, sheetName, fileName) => {
+    const wb = w.XLSX.utils.book_new();
+    w.XLSX.utils.book_append_sheet(wb, w.XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    const buf = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return new w.File([buf], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+
+  const commFile = makeXlsxFile([
+    ['Restaurant', 'Commission', 'APP'],
+    ['Resto Calc', '20', 'Yassir']
+  ], 'Commissions', 'commissions.xlsx');
+  w.yassirOnCommFileChange({ target: { files: [commFile], value: 'x' } });
+  await wait(800);
+
+  const calcRow = (date, oid, foodItem, itemTotal) => {
+    const r = new Array(TARGET_HEADERS_TEST.length).fill('');
+    r[TARGET_HEADERS_TEST.indexOf('order day')] = date;
+    r[TARGET_HEADERS_TEST.indexOf('order id')] = oid;
+    r[TARGET_HEADERS_TEST.indexOf('restaurant name')] = 'Resto Calc';
+    r[TARGET_HEADERS_TEST.indexOf('services')] = 'Food';
+    r[TARGET_HEADERS_TEST.indexOf('status')] = 'Delivered';
+    r[TARGET_HEADERS_TEST.indexOf('item total')] = itemTotal;
+    r[TARGET_HEADERS_TEST.indexOf('Total Food')] = itemTotal;
+    r[TARGET_HEADERS_TEST.indexOf('Food Item')] = foodItem;
+    return r;
+  };
+  const dataAoa = [TARGET_HEADERS_TEST.slice(),
+    calcRow('16/11/2026', 'YAF-4001', '[Pizza{2}]', 40),
+    calcRow('16/11/2026', 'YAF-4002', '[Pizza{1}]', 20),
+    calcRow('17/11/2026', 'YAF-4003', '[Pizza{1}],[Coca{1}]', 25),
+    calcRow('17/11/2026', 'YAF-4004', '[Coca{3}]', 9),
+    calcRow('18/11/2026', 'YAF-4005', '[Tacos{1}]', 15)
+  ];
+  const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp-calc.xlsx');
+  w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
+  await waitFor(() => w.document.getElementById('filterWeekSelect').value.endsWith('|S47'));
+  w.yassirApplyDatePreset('ALL');
+
+  // Onglet calculateur + sélection du restaurant (la synchro auto mock
+  // charge aussi ses lignes : on attend que Resto Calc soit calculable).
+  await waitFor(() => {
+    w.yassirSwitchTab('calculateur');
+    w.yassirCalcSelectResto('resto calc');
+    const detail = w.document.getElementById('calcRestoDetail');
+    return detail && detail.textContent.includes('Resto Calc') && detail.textContent.includes('20.00 %');
+  });
+  assert.equal(w.document.getElementById('panelCalculateur').classList.contains('hidden'), false, 'panneau calculateur visible');
+
+  // Remise -30 % par défaut : Pizza prix 20, remise 6, commission 2,80,
+  // participation max 2,80, part restaurant 3,20, Bogof part restaurant 16.
+  const body30 = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(body30.includes('Pizza'), 'Pizza absente du top 5');
+  assert.ok(body30.includes('20.00'), 'prix propre Pizza 20 absent');
+  assert.ok(body30.includes('6.00'), 'remise -30 % absente');
+  assert.ok(body30.includes('2.80'), 'participation max -30 % absente');
+  assert.ok(body30.includes('3.20'), 'part restaurant -30 % absente');
+  assert.ok(body30.includes('16.00'), 'Bogof part restaurant absente');
+
+  // Bouton -50 % : remise 10, commission 2 (20 % x 10 net), participation 2, restaurant 8.
+  w.yassirCalcSetRemise(50);
+  const body50 = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(body50.includes('10.00'), 'remise -50 % absente');
+  assert.ok(body50.includes('8.00'), 'part restaurant -50 % absente');
+  assert.ok(w.document.getElementById('calcThRemise').textContent.includes('-50 %'), 'en-tête remise non mis à jour');
+
+  // Vue tous les restaurants + filtre.
+  w.yassirCalcSetView('tous');
+  w.yassirCalcFilterInput('Resto Calc');
+  await wait(500);
+  const bodyTous = w.document.getElementById('calcTousTableBody').textContent;
+  assert.ok(bodyTous.includes('Resto Calc'), 'Resto Calc absent de la vue tous');
+  assert.ok(bodyTous.includes('Pizza'), 'Pizza absente de la vue tous');
+
+  // Export (vue tous filtrée, -50 %) : ligne Pizza participation max = 2.
+  const exp = w.yassirCalcConstruireExport();
+  assert.ok(exp && exp.rows.length >= 3, 'export calculateur vide');
+  const pizzaRow = exp.rows.find((r) => r[5] === 'Pizza' && r[2] === 'Resto Calc');
+  assert.ok(pizzaRow, 'ligne Pizza absente de l’export');
+  assert.equal(pizzaRow[7], 20, 'export prix propre Pizza');
+  assert.equal(pizzaRow[11], 2, 'export participation max Pizza à -50 %');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});

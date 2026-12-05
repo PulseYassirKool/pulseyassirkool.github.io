@@ -796,6 +796,7 @@
         var panelPortefeuilles = document.getElementById('panelPortefeuilles');
         var panelComm = document.getElementById('panelCommissions');
         var panelParticipation = document.getElementById('panelParticipation');
+        var panelCalculateur = document.getElementById('panelCalculateur');
         var panelKoolClients = document.getElementById('panelKoolClients');
 
         panelData.classList.add('hidden');
@@ -804,6 +805,7 @@
         if (panelGlobalAnalysis) panelGlobalAnalysis.classList.add('hidden');
         if (panelRestaurantAnalysis) panelRestaurantAnalysis.classList.add('hidden');
         if (panelParticipation) panelParticipation.classList.add('hidden');
+        if (panelCalculateur) panelCalculateur.classList.add('hidden');
         if (panelKoolClients) panelKoolClients.classList.add('hidden');
         panelPortefeuilles.classList.add('hidden');
         panelComm.classList.add('hidden');
@@ -823,6 +825,12 @@
         if (state.activeTab === 'participation') {
           if (panelParticipation) panelParticipation.classList.remove('hidden');
           renderParticipationPanel();
+          return;
+        }
+
+        if (state.activeTab === 'calculateur') {
+          if (panelCalculateur) panelCalculateur.classList.remove('hidden');
+          renderCalculateurPanel();
           return;
         }
 
