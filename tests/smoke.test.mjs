@@ -5199,6 +5199,63 @@ test('Calculateur UI Yassir : onglet, top 10, boutons %, vue tous, export', asyn
   assert.ok(!expYassirBogof.headers.includes('Remise %'), 'export Bogof Yassir avec colonne offre article');
   assert.ok(expYassirBogof.fileName.includes('Bogof'), 'nom export Bogof Yassir : ' + expYassirBogof.fileName);
   w.yassirCalcSetBogof(false);
+
+  // Commission manuelle ÉPHÉMÈRE par restaurant (2026-12-06) : champ
+  // devant le nom (recherche + tous), recalcul immédiat article +
+  // Bogof, source « manuelle », export inclus, champ vidé = retour
+  // automatique, AUCUNE persistance (localStorage/sessionStorage
+  // inchangés). Resto Calc : feuille 20 % -> manuelle 10 %, Pizza
+  // prix 20, remise -30 % : net 14, commission 1,40, max 10 %.
+  w.yassirCalcSetView('recherche');
+  w.yassirCalcSelectResto('resto calc');
+  w.yassirCalcSetRemise(30);
+  const champComm = w.document.querySelector('#calcRestoDetail [data-calc-commission-manuelle="resto calc"]');
+  assert.ok(champComm, 'champ commission manuelle absent devant le nom (recherche)');
+  assert.ok(w.document.getElementById('calcRestoDetail').textContent.includes('Commission manuelle (%)'), 'libellé commission manuelle absent');
+  const storageAvant = Object.keys(w.localStorage).sort().join('|') + '#' + Object.keys(w.sessionStorage).sort().join('|');
+  w.yassirCalcSetCommissionManuelle('resto calc', '10');
+  const bodyCommManuelle = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyCommManuelle.includes('10.00 % (manuelle)'), 'commission manuelle 10 % absente du tableau');
+  assert.ok(bodyCommManuelle.includes('1.40'), 'recalcul article commission manuelle absent');
+  assert.ok(!bodyCommManuelle.includes('20.00 % (feuille)'), 'ancien taux feuille encore affiché malgré manuelle');
+  assert.ok(w.document.getElementById('calcRestoDetail').textContent.includes('10.00 % (manuelle)'), 'en-tête restaurant sans commission manuelle');
+  const expManuelle = w.yassirCalcConstruireExport();
+  const pizzaManuelle = expManuelle.rows.find((r) => r[6] === 'Pizza' && r[2] === 'Resto Calc');
+  assert.ok(pizzaManuelle, 'ligne Pizza absente export manuelle');
+  assert.equal(pizzaManuelle[3], 10, 'export commission manuelle %');
+  assert.equal(pizzaManuelle[4], 'manuelle', 'export source commission manuelle');
+  // Bogof : commission Bogof = 10 % x 20 = 2,00, food cost 8,00,
+  // max Bogof = 2 / 8 = 25 %.
+  w.yassirCalcSetBogof(true);
+  const bodyCommBogof = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyCommBogof.includes('10.00 % (manuelle)'), 'commission manuelle absente en Bogof');
+  assert.ok(bodyCommBogof.includes('25.00 %'), 'max Bogof commission manuelle absent');
+  assert.ok(bodyCommBogof.includes('2.00'), 'commission Bogof manuelle absente');
+  const expManuelleBogof = w.yassirCalcConstruireExport();
+  assert.equal(expManuelleBogof.rows[0][3], 10, 'export Bogof commission manuelle %');
+  assert.equal(expManuelleBogof.rows[0][4], 'manuelle', 'export Bogof source manuelle');
+  w.yassirCalcSetBogof(false);
+  // Invalide ignoré (retour automatique affiché), bornes 0..100.
+  w.yassirCalcSetCommissionManuelle('resto calc', 'abc');
+  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('20.00 % (feuille)'), 'saisie invalide non ignorée');
+  w.yassirCalcSetCommissionManuelle('resto calc', '150');
+  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('100.00 % (manuelle)'), 'commission manuelle non bornée à 100');
+  w.yassirCalcSetCommissionManuelle('resto calc', '-5');
+  assert.ok(w.document.getElementById('calcRestoTableBody').textContent.includes('0.00 % (manuelle)'), 'commission manuelle négative non bornée à 0');
+  // Champ vidé = retour au taux automatique (feuille 20 %, 2,80).
+  w.yassirCalcSetCommissionManuelle('resto calc', '');
+  const bodyCommAuto = w.document.getElementById('calcRestoTableBody').textContent;
+  assert.ok(bodyCommAuto.includes('20.00 % (feuille)'), 'retour automatique après vidage absent');
+  assert.ok(bodyCommAuto.includes('2.80'), 'recalcul retour automatique absent');
+  // Vue tous : champ devant chaque restaurant, virgule décimale OK.
+  w.yassirCalcSetView('tous');
+  const champTous = w.document.querySelector('#calcTousTableBody [data-calc-commission-manuelle="resto calc"]');
+  assert.ok(champTous, 'champ commission manuelle absent devant le nom (tous)');
+  w.yassirCalcSetCommissionManuelle('resto calc', '12,5');
+  assert.ok(w.document.getElementById('calcTousTableBody').textContent.includes('12.50 % (manuelle)'), 'commission manuelle virgule décimale absente (tous)');
+  w.yassirCalcSetCommissionManuelle('resto calc', '');
+  const storageApres = Object.keys(w.localStorage).sort().join('|') + '#' + Object.keys(w.sessionStorage).sort().join('|');
+  assert.equal(storageApres, storageAvant, 'commission manuelle persistée (interdit : éphémère uniquement)');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
@@ -5236,6 +5293,20 @@ test('Kool : carte commissions Yassir en contexte Kool — la bascule réessaie 
   });
   assert.ok(w.document.getElementById('badgeCommCount').textContent.startsWith('1 taux'),
     'carte Yassir (1 taux) attendue en contexte Kool avant réparation : ' + w.document.getElementById('badgeCommCount').textContent);
+  // Commission manuelle = Yassir UNIQUEMENT (2026-12-06) : en Kool
+  // aucun champ manuel (recherche + tous), les commissions Kool
+  // viennent toutes de la feuille. Le gestionnaire est sans effet.
+  w.yassirCalcSetView('recherche');
+  w.yassirCalcSelectResto('resto alpha');
+  assert.equal(w.document.querySelectorAll('#calcRestoDetail [data-calc-commission-manuelle]').length, 0,
+    'champ commission manuelle présent en Kool (recherche)');
+  w.yassirCalcSetView('tous');
+  assert.equal(w.document.querySelectorAll('#calcTousTableBody [data-calc-commission-manuelle]').length, 0,
+    'champ commission manuelle présent en Kool (tous)');
+  w.yassirCalcSetCommissionManuelle('resto alpha', '18');
+  assert.equal(w.document.getElementById('calcKpiSansCommission').textContent, '2',
+    'commission manuelle sans effet attendu en Kool');
+  w.yassirCalcSetView('recherche');
   // La feuille redevient lisible : bascule Yassir puis Kool (lignes Kool
   // déjà présentes) — la lecture des commissions Kool doit être réessayée
   // et le calculateur doit retrouver Alpha/Beta (sans commission = 0).

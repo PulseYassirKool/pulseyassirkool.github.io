@@ -72,6 +72,19 @@
 
          Règle d'affichage : prix propre ou commission inconnu = « — » et
          aucun montant calculé (jamais un faux 0).
+
+         Commission manuelle par restaurant (décision proprio
+         2026-12-06) : champ % devant le nom de CHAQUE restaurant
+         YASSIR (recherche + tous les restaurants). Kool : AUCUN champ
+         (les 434 commissions Kool sont toutes dans la feuille
+         Commissions, taux feuille uniquement comme avant). Si le taux calculé
+         (feuille / dérivé commandes / Market) est faux, le proprio
+         tape le bon taux : recalcul immédiat de ce restaurant seul,
+         modes offre article ET Bogof, source libellée « manuelle »,
+         export inclus. ÉPHÉMÈRE, calculateur uniquement : mémoire de
+         la session seulement — JAMAIS enregistré (ni localStorage, ni
+         IndexedDB, ni KV, ni feuille, ni Worker). Recharger la page =
+         retour au taux automatique. Champ vidé = retour automatique.
          ======================================================================== */
 
       var CALCULATEUR_REMISES_PCT = [10, 15, 20, 25, 30, 35, 40, 45, 50];
@@ -567,6 +580,42 @@
       var calcFilterQuery = '';
       var calcPage = 1;
       var _calcFilterTimer = null;
+      // Commission manuelle ÉPHÉMÈRE par restaurant : clé
+      // « marque|cle restaurant » -> saisie brute (texte, pour ne pas
+      // casser la frappe des décimales). Mémoire de session UNIQUEMENT :
+      // aucune persistance (localStorage / IndexedDB / KV / feuille /
+      // Worker interdits par décision proprio 2026-12-06). Recharger
+      // la page ou vider le champ = retour au taux automatique.
+      var calcCommissionManuelleParResto = {};
+
+      // Valeur % d'une saisie manuelle : virgule décimale acceptée,
+      // bornée 0..100, invalide/vide = null (aucun override, jamais
+      // de NaN ni de commission négative).
+      function calculateurCommissionManuelleValeur(saisie) {
+        var txt = String(saisie === null || saisie === undefined ? '' : saisie).trim().replace(',', '.');
+        if (!txt) return null;
+        var num = Number(txt);
+        if (!isFinite(num)) return null;
+        return Math.max(0, Math.min(100, num));
+      }
+
+      function calculateurCleCommissionManuelle(restoCle) {
+        return (calculateurEstKool() ? 'kool' : 'yassir') + '|' + String(restoCle || '');
+      }
+
+      // Commission EFFECTIVE d'un restaurant dans le calculateur :
+      // saisie manuelle éphémère si présente (source « manuelle »),
+      // sinon taux automatique (feuille / dérivé / Market / inconnu).
+      function calculateurCommissionEffective(resto) {
+        // Kool : jamais d'override manuel (taux feuille uniquement).
+        if (calculateurEstKool()) return resto.commission || { taux: null, source: null };
+        var cle = calculateurCleCommissionManuelle(resto.cle);
+        if (Object.prototype.hasOwnProperty.call(calcCommissionManuelleParResto, cle)) {
+          var manuelle = calculateurCommissionManuelleValeur(calcCommissionManuelleParResto[cle]);
+          if (manuelle !== null) return { taux: manuelle, source: 'manuelle' };
+        }
+        return resto.commission || { taux: null, source: null };
+      }
 
       function calculateurTauxCommission(resto, isKool) {
         var map = state.customCommissions || {};
@@ -719,12 +768,35 @@
       }
 
       function fmtCalcCommission(resto) {
-        if (!resto.commission || resto.commission.taux === null) return '—';
-        var libelle = Number(resto.commission.taux).toFixed(2) + ' %';
-        if (resto.commission.source === 'feuille') libelle += ' (feuille)';
-        else if (resto.commission.source === 'derive') libelle += ' (dérivé commandes)';
-        else if (resto.commission.source === 'market') libelle += ' (Market)';
+        var commission = calculateurCommissionEffective(resto);
+        if (!commission || commission.taux === null) return '—';
+        var libelle = Number(commission.taux).toFixed(2) + ' %';
+        if (commission.source === 'manuelle') libelle += ' (manuelle)';
+        else if (commission.source === 'feuille') libelle += ' (feuille)';
+        else if (commission.source === 'derive') libelle += ' (dérivé commandes)';
+        else if (commission.source === 'market') libelle += ' (Market)';
         return libelle;
+      }
+
+      // Champ commission manuelle éphémère, posé DEVANT le nom de
+      // chaque restaurant (recherche + tous). Vide = taux automatique
+      // (placeholder « auto ») ; valeur tapée = override du moment,
+      // jamais enregistré. La saisie brute est réaffichée telle quelle
+      // pour ne pas casser la frappe des décimales (ex. « 17, »).
+      function fmtCalcChampCommissionManuelleHtml(resto) {
+        // Yassir uniquement : en Kool le champ n'est pas affiché du tout.
+        if (calculateurEstKool()) return '';
+        var cle = calculateurCleCommissionManuelle(resto.cle);
+        var saisie = Object.prototype.hasOwnProperty.call(calcCommissionManuelleParResto, cle)
+          ? String(calcCommissionManuelleParResto[cle])
+          : '';
+        return '<label class="inline-flex items-center gap-1 align-middle mr-2" title="Commission manuelle (%) — calculateur uniquement, non enregistrée : recharger la page ou vider le champ revient au taux automatique">' +
+          '<span class="text-[10px] font-bold text-[#6C2BD9]">Commission manuelle (%)</span>' +
+          '<input type="text" inputmode="decimal" placeholder="auto" value="' + escapeHtml(saisie) + '" ' +
+          'data-calc-commission-manuelle="' + escapeHtml(resto.cle) + '" ' +
+          'oninput="window.yassirCalcSetCommissionManuelle(this.getAttribute(\'data-calc-commission-manuelle\'), this.value)" ' +
+          'class="w-16 px-2 py-0.5 text-xs font-bold bg-white border border-purple-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#FF2A6D]" />' +
+          '</label>';
       }
 
       // Nombre de colonnes selon le mode exclusif : offre article
@@ -743,7 +815,7 @@
       // contractuelle / food cost affichés dès qu'ils sont connus, même
       // si l'autre donnée manque (jamais de faux 0).
       function calculateurLigneArticleHtml(resto, article, rang) {
-        var taux = resto.commission ? resto.commission.taux : null;
+        var taux = calculateurCommissionEffective(resto).taux;
         var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct, calcFoodCostPct);
         var foodCost = calculateurFoodCost(article.prix, calcFoodCostPct);
         var tdNum = 'px-3 py-2 whitespace-nowrap text-right font-mono';
@@ -788,6 +860,7 @@
           ' • ' + fmtCalcQuantite(resto.commandesLivrees) + ' commande(s) livrée(s)';
         return '<tr class="bg-[#F3EBFF]">' +
           '<td colspan="' + Number(calculateurNbColonnes()) + '" class="px-3 py-2">' +
+          fmtCalcChampCommissionManuelleHtml(resto) +
           '<span class="font-extrabold text-[#1A1A2E]">' + escapeHtml(resto.nom) + '</span>' +
           '<span class="text-slate-500"> — ' + escapeHtml(meta) + '</span>' +
           '</td></tr>';
@@ -884,10 +957,13 @@
         var nbSansPrix = 0;
         var nbSansCommission = 0;
         restos.forEach(function (resto) {
-          if (!resto.commission || resto.commission.taux === null) nbSansCommission += 1;
+          // KPI sur la commission EFFECTIVE : une saisie manuelle rend
+          // le restaurant calculable même sans taux automatique.
+          var commissionEffective = calculateurCommissionEffective(resto);
+          if (!commissionEffective || commissionEffective.taux === null) nbSansCommission += 1;
           resto.top10.forEach(function (article) {
             if (article.prix === null) nbSansPrix += 1;
-            else if (resto.commission && resto.commission.taux !== null) nbCalculables += 1;
+            else if (commissionEffective && commissionEffective.taux !== null) nbCalculables += 1;
           });
         });
         var kpiRestos = document.getElementById('calcKpiRestos');
@@ -958,6 +1034,7 @@
           ' • Commission ' + fmtCalcCommission(selected) +
           ' • ' + fmtCalcQuantite(selected.commandesLivrees) + ' commande(s) livrée(s) sur la période';
         detail.innerHTML = '<div class="flex flex-wrap items-center gap-2">' +
+          fmtCalcChampCommissionManuelleHtml(selected) +
           '<h4 class="text-base font-extrabold text-[#1A1A2E]">' + escapeHtml(selected.nom) + '</h4>' +
           '<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F3EBFF] text-[#6C2BD9]">' + escapeHtml(selected.am) + '</span>' +
           '</div>' +
@@ -1084,11 +1161,12 @@
             'Restaurant reçoit (TND)', 'Net plateforme (TND)'
           ]);
         }
-        var sourceLibelle = { feuille: 'feuille', derive: 'dérivé commandes', market: 'Market' };
+        var sourceLibelle = { feuille: 'feuille', derive: 'dérivé commandes', market: 'Market', manuelle: 'manuelle' };
         var rows = [];
         cible.forEach(function (resto) {
-          var taux = resto.commission ? resto.commission.taux : null;
-          var source = resto.commission && resto.commission.source ? (sourceLibelle[resto.commission.source] || '') : '';
+          var commissionEffective = calculateurCommissionEffective(resto);
+          var taux = commissionEffective ? commissionEffective.taux : null;
+          var source = commissionEffective && commissionEffective.source ? (sourceLibelle[commissionEffective.source] || '') : '';
           resto.top10.forEach(function (article, idx) {
             var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct, calcFoodCostPct);
             var foodCost = calculateurFoodCost(article.prix, calcFoodCostPct);
@@ -1199,6 +1277,37 @@
             : CALCULATEUR_FOOD_COST_PCT_DEFAUT;
         }
         renderCalculateurPanel();
+      };
+
+      // Commission manuelle ÉPHÉMÈRE d'UN restaurant (champ devant son
+      // nom) : recalcul immédiat de ses lignes (article + Bogof),
+      // autres restaurants inchangés. Champ vidé = retour au taux
+      // automatique. Mémoire de session uniquement, jamais enregistré.
+      // Le rendu reconstruit le champ : on restaure focus + curseur
+      // sur le champ visible du même restaurant pour continuer la
+      // frappe (décimales comprises).
+      window.yassirCalcSetCommissionManuelle = function (restoCle, val) {
+        if (calculateurEstKool()) return;
+        var cle = calculateurCleCommissionManuelle(restoCle);
+        var txt = String(val === null || val === undefined ? '' : val).trim();
+        if (!txt) {
+          delete calcCommissionManuelleParResto[cle];
+        } else {
+          calcCommissionManuelleParResto[cle] = txt;
+        }
+        renderCalculateurPanel();
+        var champs = document.querySelectorAll('[data-calc-commission-manuelle]');
+        for (var i = 0; i < champs.length; i++) {
+          var champ = champs[i];
+          if (champ.getAttribute('data-calc-commission-manuelle') === String(restoCle || '') && champ.offsetParent !== null) {
+            champ.focus();
+            try {
+              var fin = String(champ.value || '').length;
+              champ.setSelectionRange(fin, fin);
+            } catch (e) { /* curseur non critique */ }
+            break;
+          }
+        }
       };
 
       // Switch Bogof (Yassir + Kool) : bascule le mode exclusif
