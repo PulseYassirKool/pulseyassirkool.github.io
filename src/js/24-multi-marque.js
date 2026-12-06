@@ -576,6 +576,10 @@
         var koolCliBtn = document.getElementById('tabBtnKoolClients');
         if (koolCliBtn) koolCliBtn.classList.toggle('hidden', !isKool);
         if (!isKool && state.activeTab === 'kool_clients') state.activeTab = 'synth_global';
+        // Onglet « Clients Yassir » (Client Classification) : Yassir uniquement.
+        var yassirCliBtn = document.getElementById('tabBtnYassirClients');
+        if (yassirCliBtn) yassirCliBtn.classList.toggle('hidden', isKool);
+        if (isKool && state.activeTab === 'yassir_clients') state.activeTab = 'synth_global';
 
         var mainFileSub = document.getElementById('mainFileSub');
         var totalRowsInBase = Math.max(0, (state.rawSourceRows ? state.rawSourceRows.length - 1 : 0));

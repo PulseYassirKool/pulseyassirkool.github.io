@@ -798,6 +798,7 @@
         var panelParticipation = document.getElementById('panelParticipation');
         var panelCalculateur = document.getElementById('panelCalculateur');
         var panelKoolClients = document.getElementById('panelKoolClients');
+        var panelYassirClients = document.getElementById('panelYassirClients');
 
         panelData.classList.add('hidden');
         if (panelSynthGlobal) panelSynthGlobal.classList.add('hidden');
@@ -807,6 +808,7 @@
         if (panelParticipation) panelParticipation.classList.add('hidden');
         if (panelCalculateur) panelCalculateur.classList.add('hidden');
         if (panelKoolClients) panelKoolClients.classList.add('hidden');
+        if (panelYassirClients) panelYassirClients.classList.add('hidden');
         panelPortefeuilles.classList.add('hidden');
         panelComm.classList.add('hidden');
 
@@ -819,6 +821,18 @@
           }
           if (panelKoolClients) panelKoolClients.classList.remove('hidden');
           renderKoolClientsPanel();
+          return;
+        }
+
+        if (state.activeTab === 'yassir_clients') {
+          if (typeof currentBrand !== 'undefined' && currentBrand === 'kool') {
+            state.activeTab = 'synth_global';
+            if (panelSynthGlobal) panelSynthGlobal.classList.remove('hidden');
+            renderSynthGlobalPanel();
+            return;
+          }
+          if (panelYassirClients) panelYassirClients.classList.remove('hidden');
+          renderYassirClientsPanel();
           return;
         }
 

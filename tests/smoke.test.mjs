@@ -3069,8 +3069,10 @@ test('G3 : lecture par tranches — toutes les tranches fusionnées, en-têtes u
   const newCalls = w.__sheetApiCalls.slice(callsBefore);
   assert.ok(newCalls.some((u) => u.includes('/api/sheets/data-kool') && u.includes('tabs=1')), 'tabs=1 non appelé');
   assert.ok(newCalls.some((u) => u.includes('/api/sheets/data-kool') && u.includes('slice=0')), 'tranche 0 non appelée');
-  assert.ok(!newCalls.some((u) => u.includes('page=')), 'le chemin tranches ne doit pas paginer');
-  assert.ok(!newCalls.some((u) => u.includes('fresh=1')), 'lecture par tranches sans fresh=1');
+  // Scopé à data-kool : la synchro auto en arrière-plan peut paginer
+  // d'autres sources (commissions) pendant la fenêtre de mesure.
+  assert.ok(!newCalls.some((u) => u.includes('/api/sheets/data-kool') && u.includes('page=')), 'le chemin tranches ne doit pas paginer');
+  assert.ok(!newCalls.some((u) => u.includes('/api/sheets/data-kool') && u.includes('fresh=1')), 'lecture par tranches sans fresh=1');
   assert.ok(!sheetCalls.some((u) => u.includes('docs.google.com')), 'appel Google direct pendant la lecture par tranches');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 
@@ -5372,5 +5374,204 @@ test('Kool : carte commissions Yassir en contexte Kool — la bascule réessaie 
     return w.document.getElementById('calcBogofControls').style.display !== 'none'
       && w.document.getElementById('calcKpiSansCommission').textContent === '0';
   });
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Clients Yassir : Client Classification (New/First/Regular/Loyal) ----
+// Commandes livrées comptées par classification (pas de clients distincts) ;
+// vide/inconnu = Non classé ; % sur le total livrées ; Yassir uniquement.
+test('Clients Yassir : classification, Non classé, service, export, visibilité marque', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+
+  const makeXlsxFile = (aoa, sheetName, fileName) => {
+    const wb = w.XLSX.utils.book_new();
+    w.XLSX.utils.book_append_sheet(wb, w.XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    const buf = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return new w.File([buf], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+  const cliRow = (oid, resto, services, status, classification, area) => {
+    const r = new Array(TARGET_HEADERS_TEST.length).fill('');
+    r[TARGET_HEADERS_TEST.indexOf('order day')] = '16/11/2026';
+    r[TARGET_HEADERS_TEST.indexOf('order id')] = oid;
+    r[TARGET_HEADERS_TEST.indexOf('restaurant name')] = resto;
+    r[TARGET_HEADERS_TEST.indexOf('services')] = services;
+    r[TARGET_HEADERS_TEST.indexOf('status')] = status;
+    r[TARGET_HEADERS_TEST.indexOf('item total')] = 20;
+    r[TARGET_HEADERS_TEST.indexOf('Total Food')] = 20;
+    r[TARGET_HEADERS_TEST.indexOf('Area')] = area;
+    r[TARGET_HEADERS_TEST.indexOf('Client Classification')] = classification;
+    return r;
+  };
+  const dataAoa = [TARGET_HEADERS_TEST.slice(),
+    cliRow('YAF-5001', 'Resto Alpha', 'Food', 'Delivered', 'New', 'Tunis'),
+    cliRow('YAF-5002', 'Resto Alpha', 'Food', 'Delivered', 'First', 'Tunis'),
+    cliRow('YAF-5003', 'Resto Alpha', 'Food', 'Delivered', 'Regular', 'Tunis'),
+    cliRow('YAF-5004', 'Resto Alpha', 'Food', 'Delivered', 'Loyal', 'Tunis'),
+    cliRow('YAF-5005', 'Resto Alpha', 'Food', 'Delivered', '', 'Tunis'),
+    cliRow('YAF-5006', 'Resto Alpha', 'Food', 'Delivered', 'Inconnu', 'Tunis'),
+    cliRow('YAF-5007', 'Resto Alpha', 'Food', 'Cancelled', 'New', 'Tunis'),
+    cliRow('YAF-5008', 'Resto Beta', 'Market', 'Delivered', 'New', 'Ariana'),
+    cliRow('YAF-5009', 'Resto Beta', 'Market', 'Delivered', 'Loyal', 'Ariana')
+  ];
+  const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp-clients-yassir.xlsx');
+  w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
+  await waitFor(() => w.document.getElementById('filterWeekSelect').value.endsWith('|S47'));
+  w.yassirApplyDatePreset('ALL');
+
+  // La synchro auto mock ajoute Resto Yassir A (2 livrées sans
+  // classification) : total attendu 8 importées livrées + 2 = 10,
+  // New 2, First 1, Regular 1, Loyal 2, Non classé 4 (2 importées + 2 mock).
+  await waitFor(() => {
+    w.yassirSwitchTab('yassir_clients');
+    return w.document.getElementById('yassirCliKpiTotal').textContent === '10';
+  });
+  assert.equal(w.document.getElementById('panelYassirClients').classList.contains('hidden'), false, 'panneau Clients Yassir visible');
+  assert.equal(w.document.getElementById('tabBtnYassirClients').classList.contains('hidden'), false, 'onglet Clients Yassir visible en Yassir');
+  assert.equal(w.document.getElementById('tabBtnKoolClients').classList.contains('hidden'), true, 'onglet Clients Kool visible en Yassir');
+  assert.equal(w.document.getElementById('yassirCliKpiNew').textContent, '2', 'New');
+  assert.equal(w.document.getElementById('yassirCliKpiFirst').textContent, '1', 'First');
+  assert.equal(w.document.getElementById('yassirCliKpiRegular').textContent, '1', 'Regular');
+  assert.equal(w.document.getElementById('yassirCliKpiLoyal').textContent, '2', 'Loyal');
+  assert.equal(w.document.getElementById('yassirCliKpiNonClasse').textContent, '4', 'Non classé (vide + inconnu + mock)');
+  assert.ok(w.document.getElementById('yassirCliPctnew').textContent.includes('20,0 %'), '% New sur total livrées');
+  assert.ok(w.document.getElementById('yassirCliCoverage').textContent.includes('Non classé'), 'couverture Non classé absente');
+
+  const restoRows = () => [...w.document.querySelectorAll('#yassirCliRestoTableBody tr')]
+    .map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent.trim()));
+  const alpha = restoRows().find((r) => r[0] === 'Resto Alpha');
+  assert.deepEqual(alpha, ['Resto Alpha', 'Omar Beldi', 'Tunis', '6', '1 (16,7 %)', '1 (16,7 %)', '1 (16,7 %)', '1 (16,7 %)', '2 (33,3 %)'], 'ligne Resto Alpha');
+  const amRows = [...w.document.querySelectorAll('#yassirCliAmTableBody tr')]
+    .map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent.trim()));
+  assert.ok(amRows.some((r) => r[0] === 'Omar Beldi' && r[1] === '6'), 'ligne AM Omar Beldi absente : ' + JSON.stringify(amRows));
+
+  // Recherche restaurant.
+  w.yassirClientsYassirSetSearch('beta');
+  assert.deepEqual(restoRows().map((r) => r[0]), ['Resto Beta'], 'recherche Beta');
+  w.yassirClientsYassirSetSearch('');
+
+  // Service Food uniquement : Beta (Market) sort, total 10 -> 8.
+  w.yassirClientsYassirSetService('food');
+  assert.equal(w.document.getElementById('yassirCliKpiTotal').textContent, '8', 'total Food uniquement');
+  assert.equal(w.document.getElementById('yassirCliKpiNew').textContent, '1', 'New Food uniquement');
+  w.yassirClientsYassirSetService('all');
+  assert.equal(w.document.getElementById('yassirCliKpiTotal').textContent, '10', 'retour Tous services');
+
+  // Export Excel : 2 feuilles, chiffres du périmètre.
+  const wbCli = w.yassirConstruireClasseurClientsYassir();
+  assert.ok(wbCli, 'classeur Clients Yassir non construit');
+  assert.deepEqual([...wbCli.SheetNames], ['Par restaurant', 'Par AM'], 'feuilles export Clients Yassir');
+  const restoSheet = w.XLSX.utils.sheet_to_json(wbCli.Sheets['Par restaurant'], { header: 1 });
+  const alphaExp = restoSheet.find((r) => r[0] === 'Resto Alpha');
+  assert.deepEqual([...alphaExp], ['Resto Alpha', 'Omar Beldi', 'Tunis', 6, 1, 16.7, 1, 16.7, 1, 16.7, 1, 16.7, 2, 33.3], 'export ligne Alpha');
+
+  // Normalisation : casse/espaces tolérés, inconnu = Non classé.
+  assert.equal(w.yassirNormaliserClassificationClient(' loyal '), 'loyal');
+  assert.equal(w.yassirNormaliserClassificationClient(''), 'nonclasse');
+  assert.equal(w.yassirNormaliserClassificationClient('VIP'), 'nonclasse');
+
+  // Bascule Kool : onglet Yassir masqué, onglet Kool visible, accès bloqué.
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  assert.equal(w.document.getElementById('tabBtnYassirClients').classList.contains('hidden'), true, 'onglet Clients Yassir visible en Kool');
+  assert.equal(w.document.getElementById('tabBtnKoolClients').classList.contains('hidden'), false, 'onglet Clients Kool masqué en Kool');
+  w.yassirSwitchTab('yassir_clients');
+  assert.equal(w.document.getElementById('panelYassirClients').classList.contains('hidden'), true, 'panneau Clients Yassir accessible en Kool');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Growth/Drop vs semaine précédente (WoW), pas vs AVG Last 4 Week ----
+// Décision proprio 2026-12-06 : Growth si livrées >= semaine précédente,
+// Drop si livrées < semaine précédente. AVG Last 4 Week = information.
+test('Growth/Drop : classification WoW (36 vs prev 33 = Growth malgré avg4 38)', async () => {
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+
+  const makeXlsxFile = (aoa, sheetName, fileName) => {
+    const wb = w.XLSX.utils.book_new();
+    w.XLSX.utils.book_append_sheet(wb, w.XLSX.utils.aoa_to_sheet(aoa), sheetName);
+    const buf = w.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return new w.File([buf], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  };
+  // Semaines ISO 2026 : W43 19/10, W44 26/10, W45 02/11, W46 09/11, W47 16/11.
+  const mondays = ['19/10/2026', '26/10/2026', '02/11/2026', '09/11/2026', '16/11/2026'];
+  let seq = 6000;
+  const rowsFor = (resto, countsByWeek) => {
+    const out = [];
+    countsByWeek.forEach((n, wi) => {
+      for (let i = 0; i < n; i++) {
+        seq++;
+        out.push(yassirRow(mondays[wi], 'YAF-' + seq, resto, 20, 0, '', ''));
+      }
+    });
+    return out;
+  };
+  // Resto Wow Growth : prev4 = 40,40,39,33 (avg4 = 38), semaine préc. 33,
+  // semaine choisie 36 -> WoW +3 = Growth (ancien calcul avg4 : Drop).
+  // Resto Wow Drop : prev4 = 10,10,10,50 (avg4 = 20), semaine préc. 50,
+  // semaine choisie 30 -> WoW -20 = Drop (ancien calcul avg4 : Growth).
+  const dataAoa = [TARGET_HEADERS_TEST.slice(),
+    ...rowsFor('Resto Wow Growth', [40, 40, 39, 33, 36]),
+    ...rowsFor('Resto Wow Drop', [10, 10, 10, 50, 30])
+  ];
+  const dataFile = makeXlsxFile(dataAoa, 'Data exp', 'data-exp-growth-wow.xlsx');
+  w.yassirOnMainFileChange({ target: { files: [dataFile], value: 'x' } });
+  await waitFor(() => w.document.getElementById('filterWeekSelect').value.endsWith('|S47'));
+  w.yassirSwitchTab('restaurant_analysis');
+  await waitFor(() => w.document.getElementById('growthTableBody').textContent.includes('Resto Wow Growth'));
+
+  const growthTxt = w.document.getElementById('growthTableBody').textContent;
+  const dropTxt = w.document.getElementById('dropTableBody').textContent;
+  assert.ok(growthTxt.includes('Resto Wow Growth'), '36 vs prev 33 (avg4 38) doit être Growth : ' + growthTxt.slice(0, 200));
+  assert.ok(!dropTxt.includes('Resto Wow Growth'), 'Resto Wow Growth présent en Drop');
+  assert.ok(dropTxt.includes('Resto Wow Drop'), '30 vs prev 50 (avg4 20) doit être Drop');
+  assert.ok(!growthTxt.includes('Resto Wow Drop'), 'Resto Wow Drop présent en Growth');
+  // AVG Last 4 Week toujours affichée en information (38 et 20).
+  assert.ok(growthTxt.includes('38'), 'AVG Last 4 Week (38) absente du tableau Growth');
+  assert.ok(dropTxt.includes('20'), 'AVG Last 4 Week (20) absente du tableau Drop');
+  // Badges delta sur base WoW, libellés semaine précédente (pas Avg4W).
+  const gBadge = w.document.getElementById('growthTotalDeltaBadge').textContent;
+  const dBadge = w.document.getElementById('dropTotalDeltaBadge').textContent;
+  assert.ok(gBadge.includes('semaine précédente'), 'badge Growth non libellé WoW : ' + gBadge);
+  assert.ok(dBadge.includes('semaine précédente'), 'badge Drop non libellé WoW : ' + dBadge);
+  assert.ok(!gBadge.includes('Avg4W') && !dBadge.includes('Avg4W'), 'ancien libellé Avg4W encore présent');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Growth/Drop WoW : même code partagé, vérifié aussi en marque Kool ----
+test('Growth/Drop Kool : classification WoW (36 vs prev 33 = Growth malgré avg4 38)', async () => {
+  const mondays = ['19/10/2026', '26/10/2026', '02/11/2026', '09/11/2026', '16/11/2026'];
+  let seq = 7000;
+  const rowsFor = (resto, countsByWeek) => {
+    const out = [];
+    countsByWeek.forEach((n, wi) => {
+      for (let i = 0; i < n; i++) {
+        seq++;
+        out.push(['', '', '', mondays[wi], String(seq), '', resto, '', '', '20.00', '2', '0']);
+      }
+    });
+    return out;
+  };
+  const dataWow = toCsv([
+    ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+    ...rowsFor('Resto Alpha', [40, 40, 39, 33, 36]),
+    ...rowsFor('Resto Beta', [10, 10, 10, 50, 30])
+  ]);
+  const w = bootKool({ data: dataWow });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  w.yassirSwitchTab('restaurant_analysis');
+  await waitFor(() => w.document.getElementById('growthTableBody').textContent.includes('Resto Alpha'));
+
+  const growthTxt = w.document.getElementById('growthTableBody').textContent;
+  const dropTxt = w.document.getElementById('dropTableBody').textContent;
+  assert.ok(growthTxt.includes('Resto Alpha'), 'Kool : 36 vs prev 33 (avg4 38) doit être Growth');
+  assert.ok(!dropTxt.includes('Resto Alpha'), 'Kool : Resto Alpha présent en Drop');
+  assert.ok(dropTxt.includes('Resto Beta'), 'Kool : 30 vs prev 50 (avg4 20) doit être Drop');
+  assert.ok(!growthTxt.includes('Resto Beta'), 'Kool : Resto Beta présent en Growth');
+  assert.ok(w.document.getElementById('growthTotalDeltaBadge').textContent.includes('semaine précédente'), 'Kool : badge Growth non libellé WoW');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });

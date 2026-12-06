@@ -551,6 +551,13 @@
                 </span>
                 <span class="lmd-radio-dot w-4 h-4 rounded-full border border-white/45 flex items-center justify-center shrink-0"></span>
               </button>
+              <button id="tabBtnYassirClients" type="button" data-tab="yassir_clients" onclick="window.yassirSwitchTab('yassir_clients')" class="tab-btn w-full flex items-center justify-between px-3 py-2 rounded-xl text-white/80 hover:bg-white/10 transition cursor-pointer">
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <i class="fa-solid fa-users text-xs w-4 text-center"></i>
+                  <span class="lmd-nav-label truncate">Clients Yassir</span>
+                </span>
+                <span class="lmd-radio-dot w-4 h-4 rounded-full border border-white/45 flex items-center justify-center shrink-0"></span>
+              </button>
               <button id="tabBtnKoolClients" type="button" data-tab="kool_clients" onclick="window.yassirSwitchTab('kool_clients')" class="hidden tab-btn w-full flex items-center justify-between px-3 py-2 rounded-xl text-white/80 hover:bg-white/10 transition cursor-pointer">
                 <span class="flex items-center gap-2.5 min-w-0">
                   <i class="fa-solid fa-users text-xs w-4 text-center"></i>
@@ -1925,6 +1932,125 @@
         </div>
 
         <!-- ======================================================================
+             VUE CLIENTS YASSIR : NEW / FIRST / REGULAR / LOYAL
+             Yassir uniquement. Comptage de COMMANDES livrées par classification
+             (colonne « Client Classification », col. AJ des classeurs Data
+             Yassir) — pas d'identifiant client, donc pas de clients distincts.
+             % sur le total des livrées du périmètre ; valeur vide ou inconnue
+             = « Non classé », affiché séparément (somme des parts = 100 %).
+             ====================================================================== -->
+        <div id="panelYassirClients" class="hidden p-4 sm:p-5 space-y-6">
+          <div class="bg-[#F8F9FC] p-4 sm:p-5 rounded-2xl border border-purple-100 space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-extrabold text-[#1A1A2E]">
+                  <i class="fa-solid fa-users text-[#FF2A6D] mr-1.5"></i> Clients Yassir — New / First / Regular / Loyal
+                  <span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#6C2BD9] text-white">Yassir</span>
+                </h3>
+                <p class="text-xs text-slate-500 mt-1">Comptage par <strong>commande livrée</strong>, selon la colonne <strong>Client Classification</strong> de Data Yassir, sur la période filtrée et votre périmètre AM. Pas d'identifiant client dans Data Yassir : ce ne sont pas des clients distincts.</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Les % sont calculés sur le <strong>total des livrées</strong> du périmètre. Valeur vide ou inconnue = <strong>Non classé</strong> (New + First + Regular + Loyal + Non classé = 100 %).</p>
+                <p id="yassirCliCoverage" class="text-[11px] font-semibold text-slate-500 mt-1"></p>
+              </div>
+              <div class="flex items-center gap-2">
+                <select id="yassirCliServiceSelect" onchange="window.yassirClientsYassirSetService(this.value)" class="px-3 py-2 text-xs font-bold bg-white border border-purple-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#6C2BD9] cursor-pointer">
+                  <option value="all" selected>Tous services (Food + Market)</option>
+                  <option value="food">Food uniquement</option>
+                  <option value="market">Market uniquement</option>
+                </select>
+                <button id="btnDownloadClientsYassir" type="button" onclick="window.yassirDownloadClientsYassir()" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white hover:bg-[#F3EBFF] text-[#6C2BD9] border border-purple-200 transition cursor-pointer whitespace-nowrap" title="Télécharger les tableaux Clients Yassir en Excel">
+                  <i class="fa-solid fa-download"></i> Export Excel (.xlsx)
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 lg:grid-cols-6 gap-3">
+              <div class="bg-white rounded-xl p-3.5 border border-purple-100">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Total livrées</p>
+                <p id="yassirCliKpiTotal" class="text-xl font-extrabold text-[#6C2BD9] mt-0.5">0</p>
+                <p class="text-[11px] text-slate-500">commandes livrées du périmètre</p>
+              </div>
+              <div class="bg-white rounded-xl p-3.5 border border-purple-100">
+                <p class="text-[10px] font-bold uppercase text-slate-400">New</p>
+                <p id="yassirCliKpiNew" class="text-xl font-extrabold text-[#1A1A2E] mt-0.5">0</p>
+                <p id="yassirCliPctnew" class="text-[11px] text-slate-500">—</p>
+              </div>
+              <div class="bg-white rounded-xl p-3.5 border border-purple-100">
+                <p class="text-[10px] font-bold uppercase text-slate-400">First</p>
+                <p id="yassirCliKpiFirst" class="text-xl font-extrabold text-[#1A1A2E] mt-0.5">0</p>
+                <p id="yassirCliPctfirst" class="text-[11px] text-slate-500">—</p>
+              </div>
+              <div class="bg-white rounded-xl p-3.5 border border-purple-100">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Regular</p>
+                <p id="yassirCliKpiRegular" class="text-xl font-extrabold text-[#1A1A2E] mt-0.5">0</p>
+                <p id="yassirCliPctregular" class="text-[11px] text-slate-500">—</p>
+              </div>
+              <div class="bg-white rounded-xl p-3.5 border border-purple-100">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Loyal</p>
+                <p id="yassirCliKpiLoyal" class="text-xl font-extrabold text-[#1A1A2E] mt-0.5">0</p>
+                <p id="yassirCliPctloyal" class="text-[11px] text-slate-500">—</p>
+              </div>
+              <div class="bg-white rounded-xl p-3.5 border border-purple-100">
+                <p class="text-[10px] font-bold uppercase text-slate-400">Non classé</p>
+                <p id="yassirCliKpiNonClasse" class="text-xl font-extrabold text-[#1A1A2E] mt-0.5">0</p>
+                <p id="yassirCliPctnonclasse" class="text-[11px] text-slate-500">—</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-purple-100 overflow-hidden">
+            <h4 class="px-4 py-3 text-sm font-extrabold text-[#1A1A2E] bg-[#F3EBFF]/70 border-b border-purple-100">Par AM — commandes livrées par classification</h4>
+            <div class="max-h-[420px] overflow-y-auto overflow-x-auto custom-scrollbar">
+              <table class="min-w-full divide-y divide-purple-100 text-xs">
+                <thead class="bg-[#6C2BD9] text-white font-bold uppercase sticky top-0 z-10">
+                  <tr>
+                    <th class="px-3 py-3 text-left">AM</th>
+                    <th class="px-3 py-3 text-center">Total livrées</th>
+                    <th class="px-3 py-3 text-center">New</th>
+                    <th class="px-3 py-3 text-center">First</th>
+                    <th class="px-3 py-3 text-center">Regular</th>
+                    <th class="px-3 py-3 text-center">Loyal</th>
+                    <th class="px-3 py-3 text-center">Non classé</th>
+                  </tr>
+                </thead>
+                <tbody id="yassirCliAmTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-purple-100 overflow-hidden">
+            <div class="px-4 py-3 bg-[#F3EBFF]/70 border-b border-purple-100 flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-sm font-extrabold text-[#1A1A2E]">Par restaurant — commandes livrées par classification</h4>
+              <input id="yassirCliSearchInput" type="text" oninput="window.yassirClientsYassirSetSearch(this.value)" placeholder="Rechercher un restaurant, AM ou Area..." class="px-3.5 py-2 text-xs bg-white border border-purple-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#6C2BD9] w-64" />
+            </div>
+            <div class="overflow-x-auto custom-scrollbar">
+              <table class="min-w-full divide-y divide-purple-100 text-xs">
+                <thead class="bg-[#6C2BD9] text-white font-bold uppercase">
+                  <tr>
+                    <th class="px-3 py-3 text-left">Restaurant</th>
+                    <th class="px-3 py-3 text-left">AM</th>
+                    <th class="px-3 py-3 text-left">Area</th>
+                    <th class="px-3 py-3 text-center">Total livrées</th>
+                    <th class="px-3 py-3 text-center">New</th>
+                    <th class="px-3 py-3 text-center">First</th>
+                    <th class="px-3 py-3 text-center">Regular</th>
+                    <th class="px-3 py-3 text-center">Loyal</th>
+                    <th class="px-3 py-3 text-center">Non classé</th>
+                  </tr>
+                </thead>
+                <tbody id="yassirCliRestoTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+              </table>
+            </div>
+            <div class="px-4 py-2.5 border-t border-purple-100 flex items-center justify-between gap-2">
+              <span id="yassirCliPageInfo" class="text-[11px] font-semibold text-slate-500"></span>
+              <span class="flex items-center gap-2">
+                <button type="button" onclick="window.yassirClientsYassirSetPage(-1)" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white hover:bg-[#F3EBFF] text-[#6C2BD9] border border-purple-200 transition cursor-pointer">Précédent</button>
+                <button type="button" onclick="window.yassirClientsYassirSetPage(1)" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white hover:bg-[#F3EBFF] text-[#6C2BD9] border border-purple-200 transition cursor-pointer">Suivant</button>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ======================================================================
              VUE 1B : ONGLET ANALYSE RESTAURANT (TOP ITEMS VENDUS + COURBE LUNDI-DIMANCHE)
              ====================================================================== -->
         <div id="panelRestoAnalytics" class="hidden p-4 sm:p-5 space-y-6">
@@ -2396,7 +2522,7 @@
                 <h3 class="text-sm sm:text-base font-extrabold text-[#1A1A2E]">Restaurant Analysis — Growth & Drop Hebdomadaire</h3>
               </div>
               <p class="text-xs text-slate-500 mt-1">
-                Compare la semaine choisie (<code>Delivered</code>) face à la moyenne des 4 semaines précédentes (<code>AVG Last 4 Week</code>) et affiche <code>WoW Delivered</code>, <code>Promo Restaurant</code>, <code>CVM</code>, <code>Raison du Growth/Drop</code> et <code>Offre</code>.
+                Classe chaque restaurant en <strong>Growth</strong> ou <strong>Drop</strong> selon la <strong>semaine précédente</strong> (<code>WoW Delivered</code> : Growth si livrées &ge; semaine précédente, Drop si livrées &lt; semaine précédente). <code>AVG Last 4 Week</code> reste affichée en information. Affiche aussi <code>Promo Restaurant</code>, <code>CVM</code>, <code>Raison du Growth/Drop</code> et <code>Offre</code>.
               </p>
             </div>
 

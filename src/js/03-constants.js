@@ -21,7 +21,11 @@
         'Driver Rating', 'Restaurant Rating', 'Driver Adjustment Amount', 'Driver Adjustment Reason', 'Driver Adjustment Category',
         // Colonnes client Kool (lues par le normaliseur Data Kool : « ID Client » col. F, « New Client » col. AG, « Polygone Client » col. AB) :
         // ajoutées en FIN de liste pour ne pas décaler les indices des 109 colonnes existantes.
-        'customer id', 'new client', 'polygone client'
+        'customer id', 'new client', 'polygone client',
+        // Colonne classification client Yassir (col. AJ des classeurs Data
+        // Yassir, valeurs New / First / Regular / Loyal) : ajoutée en FIN de
+        // liste aussi, lue par la vue Clients Yassir (31-clients-yassir.js).
+        'Client Classification'
       ];
 
       var KEY_HEADERS = [

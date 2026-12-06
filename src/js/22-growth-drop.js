@@ -555,15 +555,19 @@
             offre: offersStr
           };
 
-          if (curW.deliv >= avgLast4 && curW.deliv > 0) {
+          // Classification Growth/Drop vs SEMAINE PRÉCÉDENTE (WoW),
+          // décision proprio 2026-12-06 : Growth si livrées >= semaine
+          // précédente (wowDeliv >= 0, avec livrées > 0), Drop si
+          // wowDeliv < 0. AVG Last 4 Week reste une colonne d'information.
+          if (wowDeliv >= 0 && curW.deliv > 0) {
             growthList.push(itemObj);
-          } else if (curW.deliv < avgLast4) {
+          } else if (wowDeliv < 0) {
             dropList.push(itemObj);
           }
         });
 
         growthList.sort(function (a, b) { return (b.deliv - a.deliv) || (b.wowDeliv - a.wowDeliv); });
-        dropList.sort(function (a, b) { return (b.avgLast4 - a.avgLast4) || (a.wowDeliv - b.wowDeliv); });
+        dropList.sort(function (a, b) { return (a.wowDeliv - b.wowDeliv) || (b.deliv - a.deliv); });
 
         currentGrowthRows = growthList;
         currentDropRows = dropList;
@@ -573,10 +577,10 @@
 
         document.getElementById('growthCountBadge').textContent = growthList.length;
         document.getElementById('dropCountBadge').textContent = dropList.length;
-        var gDelta = growthList.reduce(function (s, x) { return s + (x.deliv - x.avgLast4); }, 0);
-        var dDelta = dropList.reduce(function (s, x) { return s + (x.deliv - x.avgLast4); }, 0);
-        document.getElementById('growthTotalDeltaBadge').textContent = (gDelta >= 0 ? '+' : '') + gDelta + ' vs Avg4W';
-        document.getElementById('dropTotalDeltaBadge').textContent = dDelta + ' vs Avg4W';
+        var gDelta = growthList.reduce(function (s, x) { return s + x.wowDeliv; }, 0);
+        var dDelta = dropList.reduce(function (s, x) { return s + x.wowDeliv; }, 0);
+        document.getElementById('growthTotalDeltaBadge').textContent = (gDelta >= 0 ? '+' : '') + gDelta + ' vs semaine précédente (WoW)';
+        document.getElementById('dropTotalDeltaBadge').textContent = dDelta + ' vs semaine précédente (WoW)';
 
         var growthReasonsOptions = ['', 'Promo active', 'Nouveau restaurant', 'Meilleure disponibilité', 'Campagne CVM / Push', 'Forte demande zone'];
         var dropReasonsOptions = ['', 'Fin de promo', 'Fermeture / Indisponible', 'Taux rejet élevé', 'Manque de livreurs', 'Saisonnalité / Baisse trafic'];
