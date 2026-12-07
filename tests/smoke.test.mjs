@@ -587,9 +587,9 @@ test('Kool : bascule de marque (favicon K jaune), moteur sans crash et Top des v
   const topHtml = w.document.getElementById('restoTopItemsTableBody').innerHTML;
   assert.ok(topHtml.includes('Pizza Margherita') || topHtml.includes('Tacos Poulet'), 'aucun article attendu dans le Top');
 
-  // Synthèse Kool : GMV Brut (J+L) ≠ GMV After (J), CA HT > 0 (ex-bug : libellé « CA YASSIR »).
+  // Synthèse Kool : GMV = J+L partout (décision proprio 2026-12-07), CA HT > 0.
   // Livrées : 1001 (25.50+0), 1002 (40+5 remise), 1003 (18+0), 1005 (10+0).
-  // Brut = 98.5, After = 93.5, CA KOOL = 20 % × 75.5 + 15 % × 18 = 17.8, CA HT = 17.8 / 1.19 ≈ 15.
+  // GMV Brut = GMV (Total Food VF) = 98.5 (J+L) ; GMV Net = 93.5 (J). CA KOOL moteur inchangé.
   w.yassirSwitchTab('synth_global');
   await wait(600);
   const kpi = {};
@@ -598,11 +598,12 @@ test('Kool : bascule de marque (favicon K jaune), moteur sans crash et Top des v
     if (tds.length >= 2) kpi[tds[0].textContent.trim()] = tds[1].textContent.trim();
   });
   assert.equal(kpi['GMV Brut (Item total)'], '98.5', 'GMV Brut Kool (J+L) : ' + JSON.stringify(kpi));
-  assert.equal(kpi['GMV (Total Food VF)'], '93.5', 'GMV After Kool (J) : ' + JSON.stringify(kpi));
+  assert.equal(kpi['GMV (Total Food VF)'], '98.5', 'GMV Kool (J+L) : ' + JSON.stringify(kpi));
+  assert.equal(kpi['GMV Net (Total Food)'], '93.5', 'GMV Net Kool (J) : ' + JSON.stringify(kpi));
   assert.equal(kpi['CA KOOL'], '17.8', 'CA KOOL : ' + JSON.stringify(kpi));
   const numTxt = (s) => Number(String(s).replace(/[^0-9-]/g, ''));
   assert.equal(numTxt(w.document.getElementById('execGmvBrutVal').textContent), 99, 'carte GMV Brut');
-  assert.equal(numTxt(w.document.getElementById('execGmvAfterVal').textContent), 94, 'carte GMV After');
+  assert.equal(numTxt(w.document.getElementById('execGmvAfterVal').textContent), 99, 'carte GMV After (J+L Kool)');
   assert.equal(numTxt(w.document.getElementById('execCardCaVal').textContent), 15, 'carte CA HT (ex 0)');
 
   // Promo.Order Kool (ex 0) : seule la commande 1002 a une remise > 0, sur 4 livrées.
@@ -681,7 +682,7 @@ test('Kool : GMV global correct avec des dates dans la colonne Remise (bug −2,
   // (25.50+0), 2002 (40+0, remise US ignorée), 2003 (18+0, remise compacte
   // ignorée), 2004 décalée (0+5) → 88,50 TND. Avant correctif : ≈ 3,06e13.
   assert.equal(w.document.getElementById('kpiGmvLivrees').textContent, '88,50 TND', 'carte GMV Food VF : ' + w.document.getElementById('kpiGmvLivrees').textContent);
-  // Synthèse Globale : même GMV Brut, GMV After (J) = 83,5.
+  // Synthèse Globale : GMV Kool = J+L = 88,5 (Net J = 83,5).
   w.yassirSwitchTab('synth_global');
   await wait(600);
   const kpi = {};
@@ -690,7 +691,8 @@ test('Kool : GMV global correct avec des dates dans la colonne Remise (bug −2,
     if (tds.length >= 2) kpi[tds[0].textContent.trim()] = tds[1].textContent.trim();
   });
   assert.equal(kpi['GMV Brut (Item total)'], '88.5', 'GMV Brut Kool (dates en Remise) : ' + JSON.stringify(kpi));
-  assert.equal(kpi['GMV (Total Food VF)'], '83.5', 'GMV After Kool (J) : ' + JSON.stringify(kpi));
+  assert.equal(kpi['GMV (Total Food VF)'], '88.5', 'GMV Kool (J+L) : ' + JSON.stringify(kpi));
+  assert.equal(kpi['GMV Net (Total Food)'], '83.5', 'GMV Net Kool (J) : ' + JSON.stringify(kpi));
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
@@ -1588,7 +1590,7 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
   await wait(600);
 
   // Executive Summary (slide 33) : KPIs de la semaine filtrée.
-  // Livrées W47 : 7 (Alpha 4, Beta 1, Gamma 2). GMV Brut = 242, After = 237.
+  // Livrées W47 : 7 (Alpha 4, Beta 1, Gamma 2). GMV Kool J+L = 242 (Net J = 237).
   // CA KOOL = 20 % × 117 + 15 % × 40 + 10 % × 80 = 37.4 ; CA HT = 37.4 / 1.19 ≈ 31.
   // Promo.Order : seule 2006 a une remise > 0 → 1 (14 %).
   w.yassirSwitchTab('synth_global');
@@ -1601,13 +1603,14 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
   assert.equal(kpi['Requested'], '7', 'Requested W47 : ' + JSON.stringify(kpi));
   assert.equal(kpi['Delivered Orders'], '7', 'Delivered W47');
   assert.equal(kpi['GMV Brut (Item total)'], '242', 'GMV Brut W47');
-  assert.equal(kpi['GMV (Total Food VF)'], '237', 'GMV After W47');
+  assert.equal(kpi['GMV (Total Food VF)'], '242', 'GMV Kool J+L W47');
+  assert.equal(kpi['GMV Net (Total Food)'], '237', 'GMV Net Kool J W47');
   assert.equal(kpi['CA KOOL'], '37.4', 'CA KOOL W47 : ' + JSON.stringify(kpi));
   assert.equal(kpi['Promo Order'], '1', 'Promo Order W47');
   assert.equal(kpi['Active Store'], '3', 'Active Store W47');
   const numTxt = (s) => Number(String(s).replace(/[^0-9-]/g, ''));
   assert.equal(numTxt(w.document.getElementById('execGmvBrutVal').textContent), 242, 'carte GMV Brut');
-  assert.equal(numTxt(w.document.getElementById('execGmvAfterVal').textContent), 237, 'carte GMV After');
+  assert.equal(numTxt(w.document.getElementById('execGmvAfterVal').textContent), 242, 'carte GMV After (J+L Kool)');
   assert.equal(numTxt(w.document.getElementById('execCardCaVal').textContent), 31, 'carte CA HT');
   assert.equal(w.document.getElementById('execCardPromoVal').textContent, '1(14%)', 'carte Promo.Order');
   assert.equal(numTxt(w.document.getElementById('execAvgDayVal').textContent), 1, 'AVG/DAY = 7 livrées / 7 jours');
@@ -1623,7 +1626,7 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
   assert.ok(!bulletsTxt.includes('3006'), 'le record codé en dur (3006, 2022) ne doit plus apparaître en mode Kool');
 
   // Slide 34 partie 1 : Daily Orders (barres) vs Avg Daily GMV (courbe), W44–W47.
-  // W46 : 6 livrées → 1/jour, GMV 142 → 20/jour ; W47 : 7 livrées → 1/jour, GMV 237 → 34/jour.
+  // W46 : 6 livrées → 1/jour, GMV J+L → 21/jour ; W47 : 7 livrées → 1/jour, GMV J+L 242 → 35/jour.
   assert.equal(w.document.getElementById('weeklyWowPerfTitle').textContent, 'Daily Orders vs Avg Daily GMV', 'titre du graphique hebdo Kool');
   const chartWithLabels = (labels) => w.__chartConfigs.find((c) => c && c.data && Array.isArray(c.data.datasets) && labels.every((lb, i) => c.data.datasets[i] && c.data.datasets[i].label === lb));
   const wowCfg = chartWithLabels(['Avg Daily GMV', 'Daily Orders']);
@@ -1632,7 +1635,7 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
   // prototypes, et un tableau créé dans la fenêtre jsdom n'a pas le même
   // prototype qu'un littéral du test (échec « valeurs identiques » sinon).
   assert.deepEqual([...wowCfg.data.labels], ['w44', 'w45', 'w46', 'w47'], 'semaines W44–W47');
-  assert.deepEqual([...wowCfg.data.datasets[0].data], [0, 0, 20, 34], 'Avg Daily GMV = GMV / 7');
+  assert.deepEqual([...wowCfg.data.datasets[0].data], [0, 0, 21, 35], 'Avg Daily GMV Kool (J+L) / 7');
   assert.deepEqual([...wowCfg.data.datasets[1].data], [0, 0, 1, 1], 'Daily Orders = livrées / 7');
   assert.equal(wowCfg.data.datasets[1].backgroundColor, '#FFD100', 'Daily Orders en jaune Kool');
   // Courbe 2025 absente (aucune donnée Kool 2025) + note explicative visible.
@@ -5573,5 +5576,93 @@ test('Growth/Drop Kool : classification WoW (36 vs prev 33 = Growth malgré avg4
   assert.ok(dropTxt.includes('Resto Beta'), 'Kool : 30 vs prev 50 (avg4 20) doit être Drop');
   assert.ok(!growthTxt.includes('Resto Beta'), 'Kool : Resto Beta présent en Growth');
   assert.ok(w.document.getElementById('growthTotalDeltaBadge').textContent.includes('semaine précédente'), 'Kool : badge Growth non libellé WoW');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Alias restaurant Wok Time → Wok N Roll (décision proprio 2026-12-07) ----
+// Semaine 49 Kool réelle : Wok N Roll 19 livrées + Wok Time 8 livrées
+// (30/11 : 2, 01/12 : 6) = 27. Le site affichait 19 (noms comptés séparément).
+test('Alias Wok Time → Wok N Roll : 19 + 8 = 27 livrées, un seul restaurant', async () => {
+  let seq = 9000;
+  const row = (date, resto) => ['', '', '', date, String(++seq), '', resto, '', '', '20.00', '2', '0'];
+  const rows = [];
+  for (let i = 0; i < 2; i++) rows.push(row('30/11/2026', 'Wok Time'));
+  for (let i = 0; i < 5; i++) rows.push(row('01/12/2026', 'Wok Time'));
+  rows.push(row('01/12/2026', ' wok  TIME ')); // casse/espaces : même alias
+  for (let i = 0; i < 19; i++) rows.push(row('03/12/2026', 'Wok N Roll'));
+  for (let i = 0; i < 3; i++) rows.push(row('03/12/2026', 'Resto Beta'));
+  const w = bootKool({
+    data: toCsv([
+      ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+      ...rows
+    ]),
+    port: toCsv([['Restaurant', 'Ville', 'AM'], ['Wok N Roll', 'Aouina', 'Omar Beldi'], ['Resto Beta', 'Ariana', 'Nour Ali']]),
+    comm: toCsv([['Restaurant', 'Commission'], ['Wok N Roll', '20'], ['Resto Beta', '15']]),
+    items: toCsv([
+      ['Order ID', 'Date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit Price', 'Discount Price', 'Original Price', 'Type'],
+      ['9001', '30/11/2026', 'Wok Time', 'Food', 'Nouilles', 1, 20, 0, 20, 'Food']
+    ])
+  });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+
+  // Helper : exact, insensible casse/espaces, pas de fuzzy.
+  assert.equal(w.yassirAppliquerAliasRestaurant('Wok Time'), 'Wok N Roll');
+  assert.equal(w.yassirAppliquerAliasRestaurant('  wok   time '), 'Wok N Roll');
+  assert.equal(w.yassirAppliquerAliasRestaurant('Wok Time Express'), 'Wok Time Express');
+  assert.equal(w.yassirAppliquerAliasRestaurant('Resto Beta'), 'Resto Beta');
+
+  // Détails articles indexés sous le nom canonique.
+  assert.ok(w.koolOrderItemsByResto.has('wok n roll'), 'détails Wok Time non indexés sous Wok N Roll');
+  assert.ok(!w.koolOrderItemsByResto.has('wok time'), 'détails encore sous Wok Time');
+
+  // Liste complète : un seul Wok N Roll à 27 livrées, AM Omar Beldi, pas de Wok Time.
+  w.yassirSwitchTab('resto_analytics');
+  await waitFor(() => w.document.getElementById('restoOrdersSummaryListBody').textContent.includes('Wok N Roll'));
+  const listTxt = w.document.getElementById('restoOrdersSummaryListBody').textContent;
+  assert.ok(!listTxt.includes('Wok Time'), 'Wok Time encore affiché séparément : ' + listTxt.slice(0, 300));
+  const wokRow = [...w.document.querySelectorAll('#restoOrdersSummaryListBody tr')]
+    .find((tr) => tr.textContent.includes('Wok N Roll'));
+  assert.ok(wokRow, 'ligne Wok N Roll absente de la liste');
+  assert.ok(wokRow.textContent.includes('Omar Beldi'), 'AM Wok N Roll != Omar Beldi : ' + wokRow.textContent);
+  assert.ok(wokRow.textContent.includes('27'), 'Wok N Roll != 27 livrées (19+8) : ' + wokRow.textContent);
+  const betaRow = [...w.document.querySelectorAll('#restoOrdersSummaryListBody tr')]
+    .find((tr) => tr.textContent.includes('Resto Beta'));
+  assert.ok(betaRow && betaRow.textContent.includes('3'), 'Resto Beta affecté par alias : ' + (betaRow && betaRow.textContent));
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- GMV Kool = J+L (décision proprio 2026-12-07, comme son Excel) ----
+// Commande Kool livrée J=100 (Montant Hors Frais), L=20 (Remise coupons) :
+// GMV Global = 120, panier (AOV) = 120, CA Global = taux 20 % × 120 = 24.
+// Participation/Offres inchangées : L reste exclu de l'Offre/Participation.
+test('GMV Kool J+L : Global GMV 120, AOV 120, CA 20% x 120 = 24', async () => {
+  const w = bootKool({
+    data: toCsv([
+      ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+      ['', '', '', '16/11/2026', '8001', '', 'Resto Alpha', '', '', '100.00', '2', '20']
+    ]),
+    comm: toCsv([['Restaurant', 'Commission'], ['Resto Alpha', '20']]),
+    port: toCsv([['Restaurant', 'Ville', 'AM'], ['Resto Alpha', 'Tunis', 'Omar Beldi']])
+  });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirApplyDatePreset('ALL');
+  w.yassirSwitchTab('global_analysis');
+  await waitFor(() => w.document.getElementById('globalAnalysisTableBody').textContent.includes('120'));
+  const gTxt = w.document.getElementById('globalAnalysisTableBody').textContent.replace(/\s+/g, ' ');
+  assert.ok(gTxt.includes('120'), 'GMV Global Kool != J+L=120 : ' + gTxt.slice(0, 300));
+  assert.ok(gTxt.includes('24'), 'CA Global Kool != 20% x 120 = 24 : ' + gTxt.slice(0, 300));
+  // Liste restaurants : GMV livrées = 120 aussi (surface alignée).
+  w.yassirSwitchTab('resto_analytics');
+  await waitFor(() => w.document.getElementById('restoOrdersSummaryListBody').textContent.includes('Resto Alpha'));
+  const alphaRow = [...w.document.querySelectorAll('#restoOrdersSummaryListBody tr')]
+    .find((tr) => tr.textContent.includes('Resto Alpha'));
+  assert.ok(alphaRow && alphaRow.textContent.includes('120'), 'GMV liste restaurants != 120 : ' + (alphaRow && alphaRow.textContent));
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });

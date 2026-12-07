@@ -202,6 +202,25 @@
         return res;
       }
 
+      // Alias restaurants (décision proprio 2026-12-07) : même restaurant
+      // sous deux noms dans les exports — « Wok Time » (Kool, 30/11-01/12)
+      // est « Wok N Roll ». Fusion à la normalisation pour que TOUTES les
+      // vues comptent ensemble (dashboard, liste, Growth/Drop, Participation,
+      // Offres, Clients, calculateur, exports) et que portefeuille/AM et
+      // commissions se résolvent sur le nom canonique. Correspondance exacte
+      // insensible casse/espaces/accents, jamais de fuzzy. Map partagée
+      // Yassir + Kool (même variante possible des deux côtés).
+      var ALIAS_RESTAURANTS = {
+        'wok time': 'Wok N Roll'
+      };
+      function appliquerAliasRestaurant(nom) {
+        var brut = nom === null || nom === undefined ? '' : String(nom).trim();
+        if (!brut) return brut;
+        var cle = normalizeText(brut).replace(/\s+/g, ' ').trim();
+        return ALIAS_RESTAURANTS[cle] || brut;
+      }
+      window.yassirAppliquerAliasRestaurant = appliquerAliasRestaurant;
+
       function toProperCase(str) {
         return String(str || '').replace(/\w\S*/g, function (txt) {
           return txt.charAt(0).toUpperCase() + txt.substr(1).toLowerCase();

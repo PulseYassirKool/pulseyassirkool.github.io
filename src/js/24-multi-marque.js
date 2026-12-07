@@ -174,7 +174,9 @@
           if (_seenOrderArticle.has(_dedupeKey)) continue;
           _seenOrderArticle.add(_dedupeKey);
           var oidLow = oid.toLowerCase();
-          var restoStr = String(row[idxResto] || '').trim();
+          // Alias restaurant (Wok Time → Wok N Roll) : les détails articles
+          // matchent les règles/participation sous le nom canonique.
+          var restoStr = appliquerAliasRestaurant(row[idxResto]);
           var restoLow = restoStr.toLowerCase();
           var catStr = String(row[idxCat] || '').trim();
           var qtyVal = purgerNombre(row[idxQty]) || 1;
@@ -691,7 +693,17 @@
                               normHeaders.indexOf('order day') !== -1 &&
                               normHeaders.indexOf('total food vf') !== -1;
         if (hasStandardCols) {
-          return rawRows.slice(headerRowIdx);
+          // Alias restaurant (Wok Time → Wok N Roll) aussi sur le format
+          // standard déjà exporté, sur copies (ne pas muter la source).
+          var idxRestoStd = normHeaders.indexOf('restaurant name');
+          return rawRows.slice(headerRowIdx).map(function (rowStd, iStd) {
+            if (iStd === 0 || !rowStd || idxRestoStd === -1) return rowStd;
+            var canonStd = appliquerAliasRestaurant(rowStd[idxRestoStd]);
+            if (canonStd === String(rowStd[idxRestoStd] || '').trim()) return rowStd;
+            var copieStd = rowStd.slice();
+            copieStd[idxRestoStd] = canonStd;
+            return copieStd;
+          });
         }
 
         // Indices fixes selon votre structure exacte Data Kool :
@@ -769,9 +781,10 @@
             outRow[idxMap['order time']] = rawDateVal;
           }
 
-          // Colonne G (6) : Restaurant
+          // Colonne G (6) : Restaurant (alias Wok Time → Wok N Roll :
+          // l'archive IndexedDB stocke directement le nom canonique)
           var rNameVal = (sRow.length > COL_G_RESTO && sRow[COL_G_RESTO] !== undefined)
-            ? String(sRow[COL_G_RESTO]).trim()
+            ? appliquerAliasRestaurant(sRow[COL_G_RESTO])
             : '';
           outRow[idxMap['restaurant name']] = rNameVal;
 

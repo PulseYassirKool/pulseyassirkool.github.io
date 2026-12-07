@@ -42,8 +42,10 @@
             : '';
           if (!regexDelivered.test(valStatus)) continue;
 
+          // Alias restaurant (Wok Time → Wok N Roll) : ce calcul lit la
+          // source brute, hors moteur — regroupement sous nom canonique.
           var rawResto = (idxResto < row.length && row[idxResto] !== null && row[idxResto] !== undefined)
-            ? String(row[idxResto]).trim()
+            ? appliquerAliasRestaurant(row[idxResto])
             : '';
           if (!rawResto) continue;
           var rKey = rawResto.toLowerCase();

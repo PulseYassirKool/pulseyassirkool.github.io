@@ -242,6 +242,7 @@
           ? colMapping['services']
           : sourceHeaders.findIndex(function (h) { return h.toLowerCase() === 'services'; });
 
+        var outIdx_restoName = TARGET_HEADERS.indexOf('restaurant name');
         var outIdx_tpAccep = TARGET_HEADERS.indexOf("tp d'accep");
         var outIdx_tpAssig = TARGET_HEADERS.indexOf("tp d'assig");
         var outIdx_tpPrepar = TARGET_HEADERS.indexOf('tp de prepar');
@@ -295,8 +296,12 @@
           var tpAssig = calculerDifferenceTemps(timeAssigned, timeOrder);
           var tpPrepar = calculerDifferenceTemps(timePicked, timeAccepted);
 
+          // Alias restaurant partagé Yassir + Kool (Wok Time → Wok N Roll) :
+          // couvre aussi les archives IndexedDB déjà stockées sous l'ancien
+          // nom, sans attendre une resynchro. AM et commissions se résolvent
+          // sur le nom canonique.
           var rawRestName = idxRestaurantName !== -1 && sourceRow[idxRestaurantName] !== undefined && sourceRow[idxRestaurantName] !== null
-            ? String(sourceRow[idxRestaurantName]).trim()
+            ? appliquerAliasRestaurant(sourceRow[idxRestaurantName])
             : '';
           var currentRestName = rawRestName.toLowerCase();
 
@@ -397,6 +402,9 @@
             }
           }
 
+          // Nom canonique après alias (la copie colonne par colonne a pu
+          // recopier l'ancien nom depuis la source/archive).
+          if (outIdx_restoName !== -1 && rawRestName) targetRow[outIdx_restoName] = rawRestName;
           targetRow[outIdx_tpAccep] = tpAccep;
           targetRow[outIdx_tpAssig] = tpAssig;
           targetRow[outIdx_tpPrepar] = tpPrepar;

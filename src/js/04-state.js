@@ -211,7 +211,7 @@
         for (var r = headerRowIdx + 1; r < rows.length; r++) {
           var row = rows[r];
           if (!row || row.length <= idxResto) continue;
-          var rName = String(row[idxResto] || '').trim();
+          var rName = appliquerAliasRestaurant(row[idxResto]); // alias Wok Time → Wok N Roll (règles)
           if (!rName || normalizeText(rName) === 'restaurant' || normalizeText(rName) === 'restaurant name') continue;
           // Filtre par marque (classeur fusionné) : ne garder que les règles APP = marque demandée.
           if (brandFilter && idxApp !== -1 && idxApp < row.length) {
@@ -307,7 +307,7 @@
         var rules = [];
         for (var i = hi + 1; i < rows.length; i++) {
           var row = rows[i] || [];
-          var name = String(row[ci.resto] || '').trim();
+          var name = appliquerAliasRestaurant(row[ci.resto]); // alias Wok Time → Wok N Roll (Bogof)
           var article = String(row[ci.article] || '').trim();
           if (!name || !article) continue;
           var part = purgerNombre(row[ci.participation]);
@@ -728,6 +728,9 @@
 
       // Évaluation ultra-rapide des offres & participation Kool (Toute la carte + Offres sur articles)
       function evaluerOffreKoolPourCommande(restoName, orderDayVal, orderIdVal) {
+        // Alias restaurant (Wok Time → Wok N Roll) : les règles du nom
+        // canonique s'appliquent aux commandes sous l'ancien nom.
+        restoName = appliquerAliasRestaurant(restoName);
         var rulesMap = getKoolRulesByRestoMap();
         var bogofMap = getBogofRulesByRestoMap();
         // Les règles Bogof seules suffisent (une commande BOGOF sans règle
@@ -935,7 +938,7 @@
 
         for (var r = 0; r < deliveredRecords.length; r++) {
           var c = deliveredRecords[r].cells;
-          var rawResto = String(c[idxResto] || '').trim().toLowerCase();
+          var rawResto = appliquerAliasRestaurant(c[idxResto]).toLowerCase();
           if (!rawResto) continue;
           var candidateRules = rulesByResto.get(rawResto) || rulesByResto.get(normalizeText(rawResto));
           // Pas de « continue » ici : sans aucune règle pour ce restaurant, l'offre
@@ -1070,7 +1073,7 @@
 
         for (var r = 0; r < deliveredRecords.length; r++) {
           var c = deliveredRecords[r].cells;
-          var rawResto = String(c[idxResto] || '').trim().toLowerCase();
+          var rawResto = appliquerAliasRestaurant(c[idxResto]).toLowerCase();
           if (!rawResto) continue;
           var candidateRules = rulesByResto.get(rawResto) || rulesByResto.get(normalizeText(rawResto));
 
@@ -1166,7 +1169,8 @@
       }
 
       function determinerAmPourCommande(restoName) {
-        var cleanResto = String(restoName || '').trim().toLowerCase();
+        // Alias restaurant (Wok Time → Wok N Roll) : AM du nom canonique.
+        var cleanResto = appliquerAliasRestaurant(restoName).toLowerCase();
         if (cleanResto && Object.prototype.hasOwnProperty.call(state.amPortfolios, cleanResto)) {
           return state.amPortfolios[cleanResto].am;
         }

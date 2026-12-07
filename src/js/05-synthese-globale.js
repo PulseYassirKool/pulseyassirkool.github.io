@@ -108,7 +108,12 @@
           if (isCancResto) cancelledByResto++;
           if (restoStr) uniqueStores.add(restoStr.toLowerCase());
 
-          var brVal = purgerNombre(c[idxBR_TotalFoodVF]);
+          // GMV Kool = J+L (item total, décision proprio 2026-12-07, comme
+          // son Excel) ; Yassir = Total Food VF. Alimente GMV, AOV (panier)
+          // et le tableau Lundi-Dimanche. GMV Net reste Total Food (J Kool).
+          var brVal = (typeof currentBrand !== 'undefined' && currentBrand === 'kool')
+            ? purgerNombre(c[idxAV_ItemTotal])
+            : purgerNombre(c[idxBR_TotalFoodVF]);
           if (isDel) {
             gmvBrut += purgerNombre(c[idxAV_ItemTotal]);
             gmvTotalFoodVF += brVal;
@@ -647,7 +652,7 @@
           if (!row) continue;
           if (idxOid !== -1 && !estOrderIdYaf(row[idxOid])) continue;
 
-          var rName = idxResto !== -1 ? String(row[idxResto] || '').trim() : '';
+          var rName = idxResto !== -1 ? appliquerAliasRestaurant(row[idxResto]) : '';
           var rKey = rName.toLowerCase();
           var srv = idxSrv !== -1 ? String(row[idxSrv] || '').trim().toLowerCase() : '';
           var isMkt = srv.includes('market') || rKey.includes('mg market') || rKey.includes('market');
@@ -690,15 +695,29 @@
               (idxCAdm !== -1 ? purgerNombre(row[idxCAdm]) : 0) + (idxCRes !== -1 ? purgerNombre(row[idxCRes]) : 0),
               idxCDisc !== -1 ? purgerNombre(row[idxCDisc]) : 0
             );
-            var gmvRow = (idxTfVf !== -1 && row[idxTfVf] !== '' && row[idxTfVf] !== null) ? purgerNombre(row[idxTfVf]) : (tf + coup);
+            // Global Analysis Kool (décision proprio 2026-12-07, comme son
+            // Excel) : GMV = J+L (item total) et CA = taux Commissions ×
+            // (J+L), panier = GMV/livrées cohérent. Yassir inchangé
+            // (GMV Total Food VF, CA base Total Food + coupons).
+            // Participation/Offres NON concernées : L coupons y restent
+            // exclus (règle définitive 2026-11-30).
+            var estKoolGlobal = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+            var itemTotRow = idxItem !== -1 ? purgerNombre(row[idxItem]) : 0;
+            var gmvRow = estKoolGlobal
+              ? itemTotRow
+              : ((idxTfVf !== -1 && row[idxTfVf] !== '' && row[idxTfVf] !== null) ? purgerNombre(row[idxTfVf]) : (tf + coup));
             entry.gmv += gmvRow;
-            entry.gmvBrut += (idxItem !== -1 ? purgerNombre(row[idxItem]) : gmvRow);
+            entry.gmvBrut += (idxItem !== -1 ? itemTotRow : gmvRow);
 
             var dAmt = idxDiscAmt !== -1 ? purgerNombre(row[idxDiscAmt]) : 0;
             var prov = idxProv !== -1 ? String(row[idxProv] || '').trim().toLowerCase() : '';
-            var caResto = tf + coup + ((prov === 'admin' || prov === 'yassir') ? dAmt : 0);
+            var caResto = estKoolGlobal ? itemTotRow : (tf + coup + ((prov === 'admin' || prov === 'yassir') ? dAmt : 0));
             if (Object.prototype.hasOwnProperty.call(state.customCommissions, rKey)) {
               entry.ca += (state.customCommissions[rKey] * caResto) / 100;
+            } else if (estKoolGlobal) {
+              // Kool sans taux Commissions : CA 0 (comme le moteur), jamais
+              // le CA précalculé base J ni un repli inventé.
+              entry.ca += 0;
             } else if (idxCa !== -1 && row[idxCa] !== '' && row[idxCa] !== null) {
               entry.ca += purgerNombre(row[idxCa]);
             } else {

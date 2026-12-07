@@ -48,7 +48,7 @@
         var activeAm = getEffectiveAmFilter();
         var idxResto = TARGET_HEADERS.indexOf('restaurant name');
         var idxStatus = TARGET_HEADERS.indexOf('status');
-        var idxGmv = TARGET_HEADERS.indexOf('Total Food VF');
+        var idxGmv = TARGET_HEADERS.indexOf((typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'item total' : 'Total Food VF'); // GMV Kool = J+L (item total), Yassir = Total Food VF
         var idxArea = TARGET_HEADERS.indexOf('Area');
 
         var map = new Map();
@@ -306,7 +306,7 @@
 
         var idxResto = TARGET_HEADERS.indexOf('restaurant name');
         var idxStatus = TARGET_HEADERS.indexOf('status');
-        var idxGmv = TARGET_HEADERS.indexOf('Total Food VF');
+        var idxGmv = TARGET_HEADERS.indexOf((typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'item total' : 'Total Food VF'); // GMV Kool = J+L (item total), Yassir = Total Food VF
         var idxOrderDay = TARGET_HEADERS.indexOf('order day');
         var idxFoodItem = TARGET_HEADERS.indexOf('Food Item');
 
@@ -629,7 +629,7 @@
         var idxResto = TARGET_HEADERS.indexOf('restaurant name');
         var idxDay = TARGET_HEADERS.indexOf('order day');
         var idxStatus = TARGET_HEADERS.indexOf('status');
-        var idxGmv = TARGET_HEADERS.indexOf('Total Food VF');
+        var idxGmv = TARGET_HEADERS.indexOf((typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'item total' : 'Total Food VF'); // GMV Kool = J+L (item total), Yassir = Total Food VF
         var idxDiscAmt = TARGET_HEADERS.indexOf('Discount Amount');
         var idxItemTot = TARGET_HEADERS.indexOf('item total');
         var idxTotalFood = TARGET_HEADERS.indexOf('Total Food');

@@ -104,6 +104,7 @@
         var idxCommercial = headers.indexOf('commercial');
         var idxOrderIdOff = headers.indexOf('order id');
         var idxTotalFood = headers.indexOf('total food');
+        var idxItemTotalGa = headers.indexOf('item total');
         var idxCouponAdmin = headers.indexOf('coupon admin');
         var idxCouponResto = headers.indexOf('coupon restaurant');
         var idxCouponDisc = headers.indexOf('coupon discount');
@@ -124,7 +125,7 @@
           var wNum = findWeekNumForIsoDate(iso);
           if (wNum === -1 || (currentMaxWeek !== -1 && wNum > currentMaxWeek)) continue;
 
-          var rawResto = idxResto !== -1 && row[idxResto] ? String(row[idxResto]).trim() : '';
+          var rawResto = idxResto !== -1 && row[idxResto] ? appliquerAliasRestaurant(row[idxResto]) : ''; // alias Wok Time → Wok N Roll (archive brute)
           var rKey = rawResto.toLowerCase();
           var srv = idxServices !== -1 && row[idxServices] ? String(row[idxServices]).trim().toLowerCase() : '';
           var isMarket = srv.includes('market') || rKey.includes('mg market') || rKey.includes('market');
@@ -157,8 +158,14 @@
             var prov = idxProvider !== -1 && row[idxProvider] ? String(row[idxProvider]).trim().toLowerCase() : '';
             var amtRest = idxAmountToRest !== -1 ? purgerNombre(row[idxAmountToRest]) : 0;
 
-            var gmvRow = totalFood + cAdmin + cResto;
-            var caRestoRow = totalFood + cDisc + (prov === 'admin' ? dAmt : 0);
+            // Global Analysis Kool (décision proprio 2026-12-07, comme son
+            // Excel) : GMV = J+L (item total), CA = taux × (J+L), panier
+            // cohérent. Yassir inchangé. Participation/Offres : L coupons
+            // restent exclus (règle 2026-11-30), non concernées ici.
+            var estKoolGa = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+            var itemTotGa = idxItemTotalGa !== -1 ? purgerNombre(row[idxItemTotalGa]) : 0;
+            var gmvRow = estKoolGa ? itemTotGa : (totalFood + cAdmin + cResto);
+            var caRestoRow = estKoolGa ? itemTotGa : (totalFood + cDisc + (prov === 'admin' ? dAmt : 0));
             // Market Yassir : commission fixe 5 % (décision utilisateur
             // 2026-11-29) — même règle que le moteur principal
             // (10-moteur-principal.js). Sans cette branche, une commande
@@ -168,7 +175,7 @@
             // (S46 Eya : 95,08 au lieu de ~951,46).
             var caRow = Object.prototype.hasOwnProperty.call(state.customCommissions, rKey)
               ? ((state.customCommissions[rKey] * caRestoRow) / 100)
-              : (isMarket ? (5 * caRestoRow) / 100 : (caRestoRow - amtRest));
+              : (estKoolGa ? 0 : (isMarket ? (5 * caRestoRow) / 100 : (caRestoRow - amtRest)));
 
             entry.gmv += gmvRow;
             entry.ca += caRow;
@@ -361,7 +368,7 @@
           var wNum = findWeekNumForIsoDate(iso);
           if (wNum === -1 || (currentMaxWeek !== -1 && wNum > currentMaxWeek)) continue;
 
-          var rawResto = idxResto !== -1 && row[idxResto] ? String(row[idxResto]).trim() : '';
+          var rawResto = idxResto !== -1 && row[idxResto] ? appliquerAliasRestaurant(row[idxResto]) : ''; // alias Wok Time → Wok N Roll (archive brute)
           var rKey = rawResto.toLowerCase();
           if (!rKey) continue;
 

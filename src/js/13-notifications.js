@@ -147,7 +147,7 @@
               if (idxOid !== -1 && !estOrderIdYaf(row[idxOid])) continue;
               if (!estCommandeLivree(row[idxStatus])) continue;
 
-              var rawResto = String(row[idxResto] || '').trim();
+              var rawResto = appliquerAliasRestaurant(row[idxResto]); // alias Wok Time → Wok N Roll
               var rKey = rawResto.toLowerCase();
               if (!rKey) continue;
 

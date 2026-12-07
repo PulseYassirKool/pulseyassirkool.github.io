@@ -132,6 +132,7 @@
         var idxOrderDay = headersClean.indexOf('order day') !== -1 ? headersClean.indexOf('order day') : headersClean.indexOf('delivered day');
         var idxOrderTimePrev = headersClean.indexOf('order time');
         var idxTotalFoodVF = headersClean.indexOf('total food vf');
+        var idxItemTotalPrev = headersClean.indexOf('item total');
         var idxTotalFood = (idxTotalFoodVF === -1 && headersClean.length > 63) ? 63 : headersClean.indexOf('total food');
         var idxCouponAdmin = headersClean.indexOf('coupon admin');
         var idxCouponResto = headersClean.indexOf('coupon restaurant');
@@ -157,7 +158,7 @@
             if (dEnd && opIso > dEnd) continue;
           }
 
-          var rName = String(row[idxResto] || '').trim();
+          var rName = appliquerAliasRestaurant(row[idxResto]); // alias Wok Time → Wok N Roll
           var rKey = rName.toLowerCase();
           if (!rKey) continue;
 
@@ -180,9 +181,12 @@
             var tfVal = idxTotalFood !== -1 ? purgerNombre(row[idxTotalFood]) : 0;
             var cAdm = idxCouponAdmin !== -1 ? purgerNombre(row[idxCouponAdmin]) : 0;
             var cRes = idxCouponResto !== -1 ? purgerNombre(row[idxCouponResto]) : 0;
-            var gmvRow = (idxTotalFoodVF !== -1 && row[idxTotalFoodVF] !== '' && row[idxTotalFoodVF] !== null)
-              ? purgerNombre(row[idxTotalFoodVF])
-              : (tfVal + cAdm + cRes);
+            // GMV Kool = J+L (item total) ; Yassir = Total Food VF.
+            var gmvRow = ((typeof currentBrand !== 'undefined' && currentBrand === 'kool') && idxItemTotalPrev !== -1)
+              ? purgerNombre(row[idxItemTotalPrev])
+              : ((idxTotalFoodVF !== -1 && row[idxTotalFoodVF] !== '' && row[idxTotalFoodVF] !== null)
+                ? purgerNombre(row[idxTotalFoodVF])
+                : (tfVal + cAdm + cRes));
             pEntry.gmv += gmvRow;
 
             var caRow = 0;
@@ -221,7 +225,7 @@
         var idxOrderId = TARGET_HEADERS.indexOf('order id');
         var idxOrderDay = TARGET_HEADERS.indexOf('order day');
         var idxStatus = TARGET_HEADERS.indexOf('status');
-        var idxGmv = TARGET_HEADERS.indexOf('Total Food VF');
+        var idxGmv = TARGET_HEADERS.indexOf((typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'item total' : 'Total Food VF'); // GMV Kool = J+L
         var idxComm = TARGET_HEADERS.indexOf('CA');
         var idxCommCa = TARGET_HEADERS.indexOf('commission ca');
 
@@ -251,7 +255,8 @@
               if (!aRow) continue;
               if (aIdxOid !== -1 && !estOrderIdYaf(aRow[aIdxOid])) continue;
               if (!estCommandeLivree(aRow[aIdxStatus])) continue;
-              var rk = String(aRow[aIdxResto] || '').trim().toLowerCase();
+              // Alias restaurant (Wok Time → Wok N Roll) sur archive brute.
+              var rk = appliquerAliasRestaurant(aRow[aIdxResto]).toLowerCase();
               var dIso = parseOrderDayToIsoDate(aRow[aIdxDay]);
               if (!rk || !dIso) continue;
               allSortedDaysSet.add(dIso);

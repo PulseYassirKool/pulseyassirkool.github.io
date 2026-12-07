@@ -20,7 +20,7 @@
         var idxAP_Status = TARGET_HEADERS.indexOf('status');
         var idxBB_LrLg = TARGET_HEADERS.indexOf('à payer réduits');
         var idxBN_Comm = TARGET_HEADERS.indexOf('CA');
-        var idxBR_Gmv = TARGET_HEADERS.indexOf('Total Food VF');
+        var idxBR_Gmv = TARGET_HEADERS.indexOf((typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'item total' : 'Total Food VF'); // GMV Kool = J+L (item total)
         var idxCO_DiscType = TARGET_HEADERS.indexOf('Discount Type');
         var idxCR_FoodCat = TARGET_HEADERS.indexOf('Food Category');
         var idxTags = TARGET_HEADERS.indexOf('Tags');
