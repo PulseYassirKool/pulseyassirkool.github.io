@@ -5713,10 +5713,41 @@ test('Calculateur Flat/Tout : participation DT, max commission plafonnée remise
   assert.equal(w.document.getElementById('calcFlatControls').style.display, '');
   assert.equal(w.document.getElementById('calcPartDtControls').style.display, '');
   assert.ok(w.yassirCalcConstruireExport().fileName.includes('Flat6DT'), 'export Flat');
+  // Participation % Flat (2026-12-07 soir) : flat 6 prix 20 commission
+  // 20 % net 14, part 10 % du net = 1.4 DT, max % = 20.
+  const flatPct = w.yassirCalcParticipationDt(20, 20, 6, null, 'pct', 10);
+  assert.equal(flatPct.participationMaxPct, 20);
+  assert.equal(flatPct.partPlateforme, 1.4);
+  assert.equal(flatPct.participationPct, 10);
+  const flatPctMax = w.yassirCalcParticipationDt(20, 20, 6, null, 'pct', null);
+  assert.equal(flatPctMax.partPlateforme, 2.8, 'pct vide = max commission plafonnée remise');
   w.yassirCalcSetMode('tout');
   w.yassirCalcSetTout(9.9);
   await wait(300);
   assert.ok(w.yassirCalcConstruireExport().fileName.includes('ToutA9.9'), 'export ToutA');
+  // Champ libre Tout à 12.5 : prix 20 -> remise 7.5, export ToutA12.5
+  w.yassirCalcSetToutLibre('12.5');
+  await wait(300);
+  const expLibre = w.yassirCalcConstruireExport();
+  assert.ok(expLibre.fileName.includes('ToutA12.5'), 'export ToutA libre : ' + expLibre.fileName);
+  assert.ok(expLibre.rows.flat().includes(7.5), 'remise libre 7.5 absente export');
+  // Bouton 10 efface le champ libre
+  w.yassirCalcSetTout(10);
+  await wait(200);
+  assert.ok(w.yassirCalcConstruireExport().fileName.includes('ToutA10'), 'bouton efface libre');
+  // Toggle participation % : colonnes/export en %
+  w.yassirCalcSetMode('flat');
+  w.yassirCalcSetPartUnite('pct');
+  await wait(300);
+  assert.equal(w.document.getElementById('calcPartUniteControls').style.display, '');
+  assert.equal(w.document.getElementById('calcPartPctControls').style.display, '');
+  assert.equal(w.document.getElementById('calcPartDtControls').style.display, 'none');
+  const expPct = w.yassirCalcConstruireExport();
+  assert.ok(expPct.fileName.includes('PartPct'), 'export PartPct : ' + expPct.fileName);
+  assert.ok(expPct.headers.some((h) => h.includes('Participation max proposée (%)')), 'header %');
+  w.yassirCalcSetPartUnite('dt');
+  await wait(200);
+  assert.ok(w.yassirCalcConstruireExport().headers.some((h) => h.includes('Participation max proposée (DT)')), 'header DT retour');
   w.yassirCalcSetMode('pct');
   await wait(200);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
