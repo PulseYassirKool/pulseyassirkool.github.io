@@ -822,7 +822,7 @@ function sliceFindHeader(probe, validator) {
   return findHeaderRowIdx(probe);
 }
 
-function sliceContextFromHeaders(headers) {
+export function sliceContextFromHeaders(headers) {
   const hNorm = normRow(headers);
   return {
     headers, headersNorm: hNorm,
@@ -837,7 +837,7 @@ function sliceContextFromHeaders(headers) {
 // Filtres d'une tranche (miroir allégé de ctx.emitRow) : lignes vides,
 // lignes « Total » (sources Data), colonne APP (marque), portefeuille AM.
 // Pas de déduplication ni d'alignement : faits par le front.
-function sliceFilterRows(dataRows, sctx, ctx) {
+export function sliceFilterRows(dataRows, sctx, ctx) {
   const out = [];
   const keyIdxs = [sctx.idxOrder, sctx.idxArticle].filter((i) => i !== -1);
   const useKeys = keyIdxs.length > 0 ? keyIdxs : [0, 1];
@@ -973,7 +973,7 @@ async function loadTabSlice(env, plan, tabTitle, startRow, endRow, ctx) {
 // filtré (am / market_am) ne peut lire que ses onglets autorisés ;
 // tout autre tab → 403. Les sources multi ne sont pas concernées
 // (tous les onglets sont des onglets de données, lignes filtrées).
-async function listAllowedTabs(env, me, plan, fetchImpl) {
+export async function listAllowedTabs(env, me, plan, fetchImpl) {
   const filteredRole = me.role === 'am' || me.role === 'market_am';
   if (plan.kind === 'multi') return null;
   const sheets = await getSpreadsheetSheets(env, plan.spreadsheetId, fetchImpl);

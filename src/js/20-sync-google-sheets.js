@@ -212,6 +212,20 @@
       // opts : { brand, fresh, onProgress(source, tab, slice, done, lignes),
       //   onFirstSlices(rows) } — onFirstSlices est appelé après 2 tranches
       //   (données récentes déjà là) pour un premier rendu rapide.
+
+      // Cache serveur snapshot (parallèle) : si snapshotMode != off côté
+      // Worker, les grosses sources lisent /api/snapshot (même forme de
+      // réponse) ; 404/fallback -> retour automatique /api/sheets.
+      var _snapshotModePromise = null;
+      function yassirSnapshotBase() {
+        if (!_snapshotModePromise) {
+          _snapshotModePromise = PulseAuth.call('GET', '/api/snapshot/status')
+            .then(function (d) { return d && d.snapshotMode && d.snapshotMode !== 'off' && d.activeVersion ? '/api/snapshot/' : '/api/sheets/'; })
+            .catch(function () { return '/api/sheets/'; });
+        }
+        return _snapshotModePromise;
+      }
+      window.yassirSnapshotBase = yassirSnapshotBase;
       function yassirLireFeuilleViaApiTranches(source, opts) {
         var o = opts || {};
         var brand = o.brand === 'kool' ? 'kool' : 'yassir';
@@ -222,9 +236,19 @@
         var refHeaders = null;
         var firstSlicesDone = false;
         function callSlice(tab, slice, attempt) {
-          return yassirAppelerTranche('/api/sheets/' + encodeURIComponent(source) +
+          return yassirSnapshotBase().then(function (base) {
+          return yassirAppelerTranche(base + encodeURIComponent(source) +
             '?brand=' + brand + '&tab=' + encodeURIComponent(tab) +
             '&slice=' + slice + '&sliceSize=' + sliceSize)
+            .catch(function (err) {
+              if (err && err.status === 404 && base !== '/api/sheets/') {
+                return PulseAuth.call('GET', '/api/sheets/' + encodeURIComponent(source) +
+                  '?brand=' + brand + '&tab=' + encodeURIComponent(tab) +
+                  '&slice=' + slice + '&sliceSize=' + sliceSize);
+              }
+              throw err;
+            });
+          })
             .catch(function (err) {
               // 429 (quota Google) : la file attend déjà la fin de la
               // fenêtre (60 s) — on réessaie sans délai supplémentaire,
@@ -287,8 +311,16 @@
         // dessus faisait échouer la source entière immédiatement. Même
         // reprise que les tranches (429 : attente de la fenêtre, 60 s).
         function callTabs(attempt) {
-          return yassirAppelerTranche('/api/sheets/' + encodeURIComponent(source) +
+          return yassirSnapshotBase().then(function (base) {
+          return yassirAppelerTranche(base + encodeURIComponent(source) +
             '?brand=' + brand + '&tabs=1')
+            .catch(function (err) {
+              if (err && err.status === 404 && base !== '/api/sheets/') {
+                return PulseAuth.call('GET', '/api/sheets/' + encodeURIComponent(source) + '?brand=' + brand + '&tabs=1');
+              }
+              throw err;
+            });
+          })
             .catch(function (err) {
               var isQuota = err && err.status === 429;
               var maxRetries = isQuota ? SLICE_MAX_RETRIES_QUOTA : SLICE_MAX_RETRIES;

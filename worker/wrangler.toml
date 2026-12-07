@@ -11,9 +11,17 @@ id = "8be04a891ffd42229324c1f890a1c0e8"
 binding = "RATE_LIMITER"
 class_name = "RateLimiter"
 
+[[durable_objects]]
+binding = "SYNC_COORDINATOR"
+class_name = "SyncCoordinator"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RateLimiter"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SyncCoordinator"]
 
 [vars]
 ALLOWED_ORIGIN = "https://pulseyassirkool.github.io,https://localhost"   # plusieurs origines : séparées par des virgules

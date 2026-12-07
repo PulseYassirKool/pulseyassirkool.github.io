@@ -6,6 +6,7 @@
 import { readSheetRange } from './google-sheets.js';
 import { getSheetsData, SHEET_SOURCES } from './sheets.js';
 import { askGemini } from './gemini.js';
+import { SyncCoordinator, getSnapshotSlice, getSnapshotMode, snapshotState, startSnapshotSync, rollbackSnapshot } from './snapshot.js';
 import { appendActivity, listActivity, clearActivity, ACTIVITY_MAX_PER_HOUR, ACTIVITY_TYPES } from './activity-log.js';
 
 const ROLES = ['owner', 'viewer_all', 'am', 'market_am'];
@@ -435,6 +436,47 @@ export async function handle(request, env) {
   // côté Worker (voir worker/src/sheets.js). /api/bootstrap est restreint
   // depuis la migration du front : seuls les proprios reçoivent les IDs
   // des classeurs et les règles de secours.
+
+  // ---------- Cache serveur snapshot (parallèle, mode off par défaut) ----------
+  if (path === '/api/snapshot/status' && method === 'GET') {
+    const [mode, state] = await Promise.all([getSnapshotMode(env), snapshotState(env)]);
+    return reply({ snapshotMode: mode, activeVersion: state.activeVersion,
+      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks } : null,
+      finishedAt: state.manifest ? state.manifest.finishedAt : null,
+      counts: state.manifest ? state.manifest.counts : null });
+  }
+  if (path === '/api/snapshot/sync' && method === 'POST') {
+    if (me.role !== 'owner') return fail(403, 'Accès réservé au propriétaire.');
+    const r = await startSnapshotSync(env);
+    return r.status === 200 ? reply(r.body) : fail(r.status, (r.body && (r.body.reason || r.body.error)) || 'Synchro snapshot impossible.');
+  }
+  if (path === '/api/snapshot/rollback' && method === 'POST') {
+    if (me.role !== 'owner') return fail(403, 'Accès réservé au propriétaire.');
+    const r = await rollbackSnapshot(env);
+    return r.status === 200 ? reply(r.body) : fail(r.status, (r.body && (r.body.reason || r.body.error)) || 'Rollback impossible.');
+  }
+  if (path === '/api/snapshot/mode' && method === 'POST') {
+    if (me.role !== 'owner') return fail(403, 'Accès réservé au propriétaire.');
+    const b = await request.json().catch(() => ({}));
+    if (!['off', 'proprio', 'all'].includes(b.mode)) return fail(400, 'Mode invalide.');
+    await env.PULSE_KV.put('snapshot:mode', b.mode);
+    return reply({ ok: true, snapshotMode: b.mode });
+  }
+  if (path.startsWith('/api/snapshot/') && method === 'GET') {
+    let source;
+    try { source = decodeURIComponent(path.slice('/api/snapshot/'.length)).trim().toLowerCase(); }
+    catch (e) { return fail(400, 'Source invalide.'); }
+    if (!source || source.includes('/') || !SHEET_SOURCES.includes(source)) return fail(400, 'Source inconnue.');
+    const brand = (url.searchParams.get('brand') || 'yassir').trim().toLowerCase();
+    const sliceParam = url.searchParams.get('slice');
+    const r = await getSnapshotSlice(env, me, source, brand, {
+      tabs: url.searchParams.get('tabs') === '1',
+      tab: url.searchParams.get('tab') || '',
+      slice: sliceParam === null ? 0 : Number(sliceParam),
+    });
+    return reply(r.body, r.status);
+  }
+
   if (path.startsWith('/api/sheets/') && method === 'GET') {
     let source;
     try {
@@ -567,4 +609,5 @@ export async function handle(request, env) {
   return fail(404, 'Introuvable.');
 }
 
+export { SyncCoordinator };
 export default { fetch: handle };
