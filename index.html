@@ -1297,6 +1297,36 @@
               </div>
             </div>
 
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold text-[#1A1A2E]">Mode :</span>
+              <div id="calcModeButtons" class="inline-flex flex-wrap rounded-full bg-[#F3EBFF] p-1 border border-purple-200">
+                <button type="button" data-mode="pct" onclick="window.yassirCalcSetMode('pct')" class="px-3.5 py-1.5 rounded-full text-xs font-extrabold bg-[#FF2A6D] text-white shadow-sm transition cursor-pointer">Remise %</button>
+                <button type="button" data-mode="flat" onclick="window.yassirCalcSetMode('flat')" class="px-3.5 py-1.5 rounded-full text-xs font-bold text-[#6C2BD9] transition cursor-pointer">Discount Flat</button>
+                <button type="button" data-mode="tout" onclick="window.yassirCalcSetMode('tout')" class="px-3.5 py-1.5 rounded-full text-xs font-bold text-[#6C2BD9] transition cursor-pointer">Tout à X</button>
+                <button type="button" data-mode="bogof" onclick="window.yassirCalcSetMode('bogof')" class="px-3.5 py-1.5 rounded-full text-xs font-bold text-[#6C2BD9] transition cursor-pointer">Bogof</button>
+              </div>
+            </div>
+
+            <div id="calcFlatControls" class="flex flex-wrap items-center gap-2" style="display:none;">
+              <span class="text-xs font-bold text-[#1A1A2E]">Discount Flat :</span>
+              <div id="calcFlatButtons" class="flex flex-wrap items-center gap-1.5">
+                <button type="button" data-flat="5" onclick="window.yassirCalcSetFlat(5)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">-5 DT</button>
+                <button type="button" data-flat="6" onclick="window.yassirCalcSetFlat(6)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">-6 DT</button>
+                <button type="button" data-flat="7" onclick="window.yassirCalcSetFlat(7)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">-7 DT</button>
+                <button type="button" data-flat="8" onclick="window.yassirCalcSetFlat(8)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">-8 DT</button>
+                <button type="button" data-flat="9" onclick="window.yassirCalcSetFlat(9)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">-9 DT</button>
+                <button type="button" data-flat="10" onclick="window.yassirCalcSetFlat(10)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">-10 DT</button>
+              </div>
+            </div>
+
+            <div id="calcToutControls" class="flex flex-wrap items-center gap-2" style="display:none;">
+              <span class="text-xs font-bold text-[#1A1A2E]">Tout à :</span>
+              <div id="calcToutButtons" class="flex flex-wrap items-center gap-1.5">
+                <button type="button" data-tout="9.9" onclick="window.yassirCalcSetTout(9.9)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">9.9 DT</button>
+                <button type="button" data-tout="10" onclick="window.yassirCalcSetTout(10)" class="px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 transition cursor-pointer">10 DT</button>
+              </div>
+            </div>
+
             <div id="calcRemiseControls" class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-bold text-[#1A1A2E]">Remise article :</span>
               <div id="calcPctButtons" class="flex flex-wrap items-center gap-1.5">
@@ -1312,7 +1342,7 @@
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2">
+            <div id="calcPartPctControls" class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-bold text-[#1A1A2E]">Participation plateforme manuelle :</span>
               <div class="inline-flex items-center gap-1.5">
                 <input id="calcPartManuelleInput" type="number" min="0" max="100" step="0.5" inputmode="decimal" placeholder="Max proposé" oninput="window.yassirCalcSetPartManuelle(this.value)" class="w-28 px-3 py-1.5 text-xs font-bold bg-white border border-purple-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#FF2A6D]" />
@@ -1320,6 +1350,16 @@
                 <button type="button" onclick="window.yassirCalcResetPartManuelle()" class="px-3 py-1.5 rounded-full text-xs font-bold bg-[#F3EBFF] text-[#6C2BD9] hover:bg-purple-200 transition cursor-pointer">Revenir au max proposé</button>
               </div>
               <span class="text-[11px] text-slate-400">Vide = max proposé par article. Valeur saisie = appliquée à tous les restaurants (offre article : % du prix net, plafonné à la remise ; Bogof : % du food cost du 2ème, plafonné au food cost).</span>
+            </div>
+
+            <div id="calcPartDtControls" class="flex flex-wrap items-center gap-2" style="display:none;">
+              <span class="text-xs font-bold text-[#1A1A2E]">Participation plateforme manuelle :</span>
+              <div class="inline-flex items-center gap-1.5">
+                <input id="calcPartManuelleDtInput" type="number" min="0" step="0.5" inputmode="decimal" placeholder="Max proposé" oninput="window.yassirCalcSetPartManuelleDt(this.value)" class="w-28 px-3 py-1.5 text-xs font-bold bg-white border border-purple-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#FF2A6D]" />
+                <span class="text-xs font-bold text-slate-500">DT</span>
+                <button type="button" onclick="window.yassirCalcResetPartManuelle()" class="px-3 py-1.5 rounded-full text-xs font-bold bg-[#F3EBFF] text-[#6C2BD9] hover:bg-purple-200 transition cursor-pointer">Revenir au max proposé</button>
+              </div>
+              <span class="text-[11px] text-slate-400">Vide = max proposé DT par article (commission plafonnée à la remise). Valeur saisie = appliquée partout, plafonnée à la remise.</span>
             </div>
 
             <div id="calcBogofControls" class="flex flex-wrap items-center gap-2">
@@ -1382,8 +1422,8 @@
                       <th class="px-3 py-3 text-right">Commission contractuelle (%)</th>
                       <th id="calcThRemise" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Remise -30 % (TND)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Commission (TND)</th>
-                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
-                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
+                      <th id="calcThPartMax" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
+                      <th id="calcThPartChoisie" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Participation plateforme (TND)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part restaurant (TND)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Restaurant reçoit (TND)</th>
@@ -1420,8 +1460,8 @@
                       <th class="px-3 py-3 text-right">Commission contractuelle (%)</th>
                       <th id="calcThRemiseTous" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Remise -30 % (TND)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Commission (TND)</th>
-                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
-                      <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
+                      <th id="calcThPartMaxTous" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. max proposée (%)</th>
+                      <th id="calcThPartChoisieTous" class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part. choisie (%)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Participation plateforme (TND)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Part restaurant (TND)</th>
                       <th class="calc-article-col px-3 py-3 text-right bg-[#5521B5] text-[#00BFA5] border-b-2 border-[#00BFA5]">Restaurant reçoit (TND)</th>

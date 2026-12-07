@@ -217,6 +217,7 @@
           ? colMapping['commercial']
           : sourceHeaders.findIndex(function (h) { return h.toLowerCase() === 'commercial'; });
         var idxTotalFood = colMapping['Total Food'];
+        var idxItemTotal = colMapping['item total'];
         var idxCouponDiscount = colMapping['coupon discount'];
         var idxDiscountAmount = colMapping['Discount Amount'];
         var idxProvider = colMapping['Discount Type Provider'];
@@ -335,8 +336,14 @@
           var hasPrecomputedCaResto = idxExistingCaResto !== -1 && sourceRow[idxExistingCaResto] !== '' && sourceRow[idxExistingCaResto] !== null && sourceRow[idxExistingCaResto] !== undefined;
           var isKoolBrand = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
           var isAdminDisc = (provider === 'admin' || provider === 'yassir');
+          // CA Kool = taux Commissions × (J+L) : base = item total brut
+          // (Montant Hors Frais J + Remise L), unifiée avec le GMV Kool
+          // J+L et le tableau Global Analysis (décision proprio
+          // 2026-12-07, comme son Excel). Repli J+L si item total absent.
+          // Participation/Offres inchangées : L reste coupons exclus.
+          var itemTotalKool = idxItemTotal !== -1 ? purgerNombre(sourceRow[idxItemTotal]) : 0;
           var caRestaurant = isKoolBrand
-            ? totalFood
+            ? (itemTotalKool > 0 ? itemTotalKool : totalFood + discountAmount)
             : (hasPrecomputedCaResto
                 ? purgerNombre(sourceRow[idxExistingCaResto])
                 : (totalFood + effectiveCouponTotal + (isAdminDisc ? discountAmount : 0)));

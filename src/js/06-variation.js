@@ -193,9 +193,15 @@
             var cDisc = idxCouponDisc !== -1 ? purgerNombre(row[idxCouponDisc]) : 0;
             var dAmt = idxDiscAmt !== -1 ? purgerNombre(row[idxDiscAmt]) : 0;
             var prov = idxProvider !== -1 && row[idxProvider] ? String(row[idxProvider]).trim().toLowerCase() : '';
-            var caRestoRow = tfVal + cDisc + (prov === 'admin' ? dAmt : 0);
+            // CA Kool = taux × (J+L) comme le moteur ; sans taux CA 0.
+            var estKoolVar = (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
+            var caRestoRow = estKoolVar
+              ? (idxItemTotalPrev !== -1 && purgerNombre(row[idxItemTotalPrev]) > 0 ? purgerNombre(row[idxItemTotalPrev]) : tfVal + dAmt)
+              : tfVal + cDisc + (prov === 'admin' ? dAmt : 0);
             if (Object.prototype.hasOwnProperty.call(state.customCommissions, rKey)) {
               caRow = (state.customCommissions[rKey] * caRestoRow) / 100;
+            } else if (estKoolVar) {
+              caRow = 0;
             } else if (idxExistingCa !== -1 && row[idxExistingCa] !== '' && row[idxExistingCa] !== null) {
               caRow = purgerNombre(row[idxExistingCa]);
             } else {

@@ -589,7 +589,7 @@ test('Kool : bascule de marque (favicon K jaune), moteur sans crash et Top des v
 
   // Synthèse Kool : GMV = J+L partout (décision proprio 2026-12-07), CA HT > 0.
   // Livrées : 1001 (25.50+0), 1002 (40+5 remise), 1003 (18+0), 1005 (10+0).
-  // GMV Brut = GMV (Total Food VF) = 98.5 (J+L) ; GMV Net = 93.5 (J). CA KOOL moteur inchangé.
+  // GMV Brut = GMV (Total Food VF) = 98.5 (J+L) ; GMV Net = 93.5 (J). CA KOOL = taux × (J+L) unifié 2026-12-07 : 18.8.
   w.yassirSwitchTab('synth_global');
   await wait(600);
   const kpi = {};
@@ -600,11 +600,11 @@ test('Kool : bascule de marque (favicon K jaune), moteur sans crash et Top des v
   assert.equal(kpi['GMV Brut (Item total)'], '98.5', 'GMV Brut Kool (J+L) : ' + JSON.stringify(kpi));
   assert.equal(kpi['GMV (Total Food VF)'], '98.5', 'GMV Kool (J+L) : ' + JSON.stringify(kpi));
   assert.equal(kpi['GMV Net (Total Food)'], '93.5', 'GMV Net Kool (J) : ' + JSON.stringify(kpi));
-  assert.equal(kpi['CA KOOL'], '17.8', 'CA KOOL : ' + JSON.stringify(kpi));
+  assert.equal(kpi['CA KOOL'], '18.8', 'CA KOOL : ' + JSON.stringify(kpi));
   const numTxt = (s) => Number(String(s).replace(/[^0-9-]/g, ''));
   assert.equal(numTxt(w.document.getElementById('execGmvBrutVal').textContent), 99, 'carte GMV Brut');
   assert.equal(numTxt(w.document.getElementById('execGmvAfterVal').textContent), 99, 'carte GMV After (J+L Kool)');
-  assert.equal(numTxt(w.document.getElementById('execCardCaVal').textContent), 15, 'carte CA HT (ex 0)');
+  assert.equal(numTxt(w.document.getElementById('execCardCaVal').textContent), 16, 'carte CA HT (ex 0)');
 
   // Promo.Order Kool (ex 0) : seule la commande 1002 a une remise > 0, sur 4 livrées.
   assert.equal(kpi['Promo Order'], '1', 'Promo Order Kool (remise > 0) : ' + JSON.stringify(kpi));
@@ -1591,7 +1591,7 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
 
   // Executive Summary (slide 33) : KPIs de la semaine filtrée.
   // Livrées W47 : 7 (Alpha 4, Beta 1, Gamma 2). GMV Kool J+L = 242 (Net J = 237).
-  // CA KOOL = 20 % × 117 + 15 % × 40 + 10 % × 80 = 37.4 ; CA HT = 37.4 / 1.19 ≈ 31.
+  // CA KOOL base J+L unifiée : 38.4 ; CA HT = 38.4 / 1.19 ≈ 32.
   // Promo.Order : seule 2006 a une remise > 0 → 1 (14 %).
   w.yassirSwitchTab('synth_global');
   await wait(600);
@@ -1605,13 +1605,13 @@ test('Kool : vues du deck (Executive Summary, Daily Orders vs Avg Daily GMV, Top
   assert.equal(kpi['GMV Brut (Item total)'], '242', 'GMV Brut W47');
   assert.equal(kpi['GMV (Total Food VF)'], '242', 'GMV Kool J+L W47');
   assert.equal(kpi['GMV Net (Total Food)'], '237', 'GMV Net Kool J W47');
-  assert.equal(kpi['CA KOOL'], '37.4', 'CA KOOL W47 : ' + JSON.stringify(kpi));
+  assert.equal(kpi['CA KOOL'], '38.4', 'CA KOOL W47 : ' + JSON.stringify(kpi));
   assert.equal(kpi['Promo Order'], '1', 'Promo Order W47');
   assert.equal(kpi['Active Store'], '3', 'Active Store W47');
   const numTxt = (s) => Number(String(s).replace(/[^0-9-]/g, ''));
   assert.equal(numTxt(w.document.getElementById('execGmvBrutVal').textContent), 242, 'carte GMV Brut');
   assert.equal(numTxt(w.document.getElementById('execGmvAfterVal').textContent), 242, 'carte GMV After (J+L Kool)');
-  assert.equal(numTxt(w.document.getElementById('execCardCaVal').textContent), 31, 'carte CA HT');
+  assert.equal(numTxt(w.document.getElementById('execCardCaVal').textContent), 32, 'carte CA HT');
   assert.equal(w.document.getElementById('execCardPromoVal').textContent, '1(14%)', 'carte Promo.Order');
   assert.equal(numTxt(w.document.getElementById('execAvgDayVal').textContent), 1, 'AVG/DAY = 7 livrées / 7 jours');
   assert.equal(w.document.getElementById('execCardStoreVal').textContent, '3', 'carte Active Store');
@@ -5664,5 +5664,60 @@ test('GMV Kool J+L : Global GMV 120, AOV 120, CA 20% x 120 = 24', async () => {
   const alphaRow = [...w.document.querySelectorAll('#restoOrdersSummaryListBody tr')]
     .find((tr) => tr.textContent.includes('Resto Alpha'));
   assert.ok(alphaRow && alphaRow.textContent.includes('120'), 'GMV liste restaurants != 120 : ' + (alphaRow && alphaRow.textContent));
+  // CA KPI dashboard unifié J+L (décision proprio 2026-12-07) :
+  // moteur CA = taux 20 % × (J+L=120) = 24, plus 20 % × J = 20.
+  w.yassirSwitchTab('dashboard');
+  await wait(400);
+  const caKpiTxt = (w.document.getElementById('kpiCaBreakdown') || {}).textContent || '';
+  assert.ok(caKpiTxt.includes('24'), 'CA KPI Kool != 24 (J+L) : ' + caKpiTxt);
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
+// ---- Calculateur Flat / Tout à X (décision proprio 2026-12-07) ----
+test('Calculateur Flat/Tout : participation DT, max commission plafonnée remise', async () => {
+  const w = bootKool({
+    data: toCsv([
+      ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+      ['', '', '', '16/11/2026', '9001', '', 'Resto Alpha', '', '', '20.00', '2', '0']
+    ]),
+    comm: toCsv([['Restaurant', 'Commission'], ['Resto Alpha', '20']]),
+    port: toCsv([['Restaurant', 'Ville', 'AM'], ['Resto Alpha', 'Tunis', 'Omar Beldi']]),
+    items: toCsv([
+      ['Order ID', 'Date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit Price', 'Discount Price', 'Original Price', 'Type'],
+      ['9001', '16/11/2026', 'Resto Alpha', 'Food', 'Plat Test', 1, 20, 0, 20, 'Food']
+    ])
+  });
+  await login(w, 'proprio', 'Proprio-Test-123');
+  // Pure : prix 20, flat 6, commission 20 % -> net 14, commission 2.8, max 2.8
+  const flat = w.yassirCalcParticipationDt(20, 20, 6, null);
+  assert.equal(flat.prixNet, 14); assert.equal(flat.commission, 2.8);
+  assert.equal(flat.participationMaxDt, 2.8); assert.equal(flat.partPlateforme, 2.8);
+  assert.equal(flat.partRestaurant, 3.2); assert.equal(flat.plateformeNet, 0);
+  // Manuelle DT > commission : plafonnée remise, net négatif, jamais bloqué
+  const flatMan = w.yassirCalcParticipationDt(20, 20, 6, 5);
+  assert.equal(flatMan.partPlateforme, 5); assert.equal(flatMan.plateformeNet, -2.2);
+  // Tout à 9.9 prix 20 -> remise 10.1 ; article prix 8 tout 10 -> remise 0
+  const tout = w.yassirCalcParticipationDt(20, 20, Math.max(0, 20 - 9.9), null);
+  assert.equal(tout.montantRemise, 10.1); assert.equal(tout.prixNet, 9.9);
+  const dejaBas = w.yassirCalcParticipationDt(8, 20, Math.max(0, 8 - 10), null);
+  assert.equal(dejaBas.montantRemise, 0); assert.equal(dejaBas.prixNet, 8);
+  // UI modes exclusifs + export filename
+  await w.yassirSyncKoolSheets(true);
+  w.yassirSwitchBrand('kool');
+  await wait(600);
+  w.yassirSwitchTab('calculateur');
+  await wait(400);
+  w.yassirCalcSetMode('flat');
+  w.yassirCalcSetFlat(6);
+  await wait(300);
+  assert.equal(w.document.getElementById('calcFlatControls').style.display, '');
+  assert.equal(w.document.getElementById('calcPartDtControls').style.display, '');
+  assert.ok(w.yassirCalcConstruireExport().fileName.includes('Flat6DT'), 'export Flat');
+  w.yassirCalcSetMode('tout');
+  w.yassirCalcSetTout(9.9);
+  await wait(300);
+  assert.ok(w.yassirCalcConstruireExport().fileName.includes('ToutA9.9'), 'export ToutA');
+  w.yassirCalcSetMode('pct');
+  await wait(200);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });

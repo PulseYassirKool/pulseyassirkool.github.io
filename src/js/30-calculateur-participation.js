@@ -88,6 +88,8 @@
          ======================================================================== */
 
       var CALCULATEUR_REMISES_PCT = [10, 15, 20, 25, 30, 35, 40, 45, 50];
+      var CALCULATEUR_FLAT_DT = [5, 6, 7, 8, 9, 10];
+      var CALCULATEUR_TOUT_X = [9.9, 10];
       var CALCULATEUR_PAGE_SIZE = 25;
       // Nombre d'articles best sellers par restaurant (décision proprio
       // 2026-12-05 : top 10 partout, recherche + tous, Yassir + Kool).
@@ -343,6 +345,43 @@
         };
       }
 
+
+      // Modes Discount Flat / Tout à X (décision proprio 2026-12-07) :
+      // participation en DT. Net = prix propre - remise (plancher 0) ;
+      // commission = taux contractuel % x net ; max proposé DT =
+      // commission plafonnée à la remise ; manuelle DT globale vide =
+      // max/article, sinon appliquée plafonnée à la remise, net
+      // plateforme négatif rouge si > commission, jamais bloqué.
+      function calculateurParticipationDt(prix, tauxCommission, remiseDt, participationDtManuelle) {
+        var p = Number(prix);
+        var taux = Number(tauxCommission);
+        var remise = Number(remiseDt);
+        if (!isFinite(p) || p <= 0) return null;
+        if (tauxCommission === null || tauxCommission === undefined || !isFinite(taux) || taux < 0) return null;
+        if (!isFinite(remise) || remise < 0) return null;
+        remise = calculateurArrondir2(Math.min(remise, p));
+        var prixNet = calculateurArrondir2(Math.max(0, p - remise));
+        var commission = calculateurArrondir2((taux / 100) * prixNet);
+        var maxDt = calculateurArrondir2(Math.min(commission, remise));
+        var manuelle = null;
+        if (participationDtManuelle !== null && participationDtManuelle !== undefined && participationDtManuelle !== '') {
+          var mn = Number(participationDtManuelle);
+          if (isFinite(mn)) manuelle = Math.max(0, mn);
+        }
+        var demandee = manuelle === null ? maxDt : calculateurArrondir2(manuelle);
+        var partPlateforme = calculateurArrondir2(Math.min(demandee, remise));
+        var partRestaurant = calculateurArrondir2(remise - partPlateforme);
+        return {
+          prix: calculateurArrondir2(p), prixNet: prixNet, tauxCommission: taux,
+          montantRemise: remise, commission: commission,
+          participationMaxDt: maxDt, participationDemandeeDt: demandee,
+          participationDt: partPlateforme, partPlateforme: partPlateforme,
+          partRestaurant: partRestaurant,
+          restoRecoit: calculateurArrondir2(prixNet - commission + partPlateforme),
+          plateformeNet: calculateurArrondir2(commission - partPlateforme)
+        };
+      }
+
       // Taux de commission effectif dérivé des commandes livrées :
       // somme(CA) / somme(chiffre d'affaire restaurant) x 100.
       // Inconnu (null) si base nulle/négative ou CA total <= 0 (impossible
@@ -553,6 +592,7 @@
       window.yassirCalcParseFoodItem = calculateurParseFoodItem;
       window.yassirCalcPrixPropre = calculateurPrixPropre;
       window.yassirCalcParticipation = calculateurParticipation;
+      window.yassirCalcParticipationDt = calculateurParticipationDt;
       window.yassirCalcFoodCost = calculateurFoodCost;
       window.yassirCalcAgregerYassir = calculateurAgregerYassir;
       window.yassirCalcAgregerKool = calculateurAgregerKool;
@@ -572,6 +612,11 @@
       // Bogof derrière un switcher (Yassir + Kool), modes EXCLUSIFS :
       // OFF = offre article uniquement (défaut), ON = Bogof uniquement.
       var calcBogofActif = false;
+      // Modes exclusifs : 'pct' | 'flat' | 'tout' | 'bogof'.
+      var calcMode = 'pct';
+      var calcRemiseFlatDt = 6;
+      var calcToutX = 9.9;
+      var calcPartManuelleDt = null;
       function calculateurEstKool() {
         return (typeof currentBrand !== 'undefined' && currentBrand === 'kool');
       }
@@ -814,6 +859,15 @@
       // aucune colonne offre article. Net négatif en rouge. Commission
       // contractuelle / food cost affichés dès qu'ils sont connus, même
       // si l'autre donnée manque (jamais de faux 0).
+
+      function calculateurCalcDt(article, taux) {
+        if (calcMode === 'flat') return calculateurParticipationDt(article.prix, taux, calcRemiseFlatDt, calcPartManuelleDt);
+        if (calcMode === 'tout') {
+          var remise = article.prix === null ? 0 : Math.max(0, article.prix - calcToutX);
+          return calculateurParticipationDt(article.prix, taux, remise, calcPartManuelleDt);
+        }
+        return null;
+      }
       function calculateurLigneArticleHtml(resto, article, rang) {
         var taux = calculateurCommissionEffective(resto).taux;
         var calc = calculateurParticipation(article.prix, taux, calcRemisePct, calcPartManuellePct, calcFoodCostPct);
@@ -841,6 +895,21 @@
             '<td class="' + tdNumResto + '">' + fmtCalcMontant(calc ? calc.bogof.partRestaurant : null) + '</td>' +
             '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.bogof.restoRecoit : null) + '</td>' +
             '<td class="' + tdNetBogof + '">' + fmtCalcMontant(calc ? calc.bogof.plateformeNet : null) + '</td>';
+        } else if (calcMode === 'flat' || calcMode === 'tout') {
+          var calcDt = calculateurCalcDt(article, taux);
+          var tdNetDt = tdNum;
+          if (calcDt && calcDt.plateformeNet < 0) tdNetDt = tdNum + ' font-bold text-red-600 bg-red-50';
+          var tdChoixDt = tdNumFort;
+          if (calcDt && calcPartManuelleDt !== null) tdChoixDt = tdNumFort + ' ring-1 ring-inset ring-[#FF2A6D]/40';
+          var dejaBas = calcMode === 'tout' && article.prix !== null && article.prix <= calcToutX;
+          html += '<td class="' + tdNum + ' text-[#FF2A6D]">' + fmtCalcMontant(calcDt ? calcDt.montantRemise : null) + (dejaBas ? ' (déjà ≤ ' + calcToutX + ')' : '') + '</td>' +
+            '<td class="' + tdNum + '">' + fmtCalcMontant(calcDt ? calcDt.commission : null) + '</td>' +
+            '<td class="' + tdNum + '">' + fmtCalcMontant(calcDt ? calcDt.participationMaxDt : null) + '</td>' +
+            '<td class="' + tdChoixDt + '">' + fmtCalcMontant(calcDt ? calcDt.participationDt : null) + '</td>' +
+            '<td class="' + tdNumFort + '">' + fmtCalcMontant(calcDt ? calcDt.partPlateforme : null) + '</td>' +
+            '<td class="' + tdNumResto + '">' + fmtCalcMontant(calcDt ? calcDt.partRestaurant : null) + '</td>' +
+            '<td class="' + tdNum + '">' + fmtCalcMontant(calcDt ? calcDt.restoRecoit : null) + '</td>' +
+            '<td class="' + tdNetDt + '">' + fmtCalcMontant(calcDt ? calcDt.plateformeNet : null) + '</td>';
         } else {
           html += '<td class="' + tdNum + ' text-[#FF2A6D]">' + fmtCalcMontant(calc ? calc.montantRemise : null) + '</td>' +
             '<td class="' + tdNum + '">' + fmtCalcMontant(calc ? calc.commission : null) + '</td>' +
@@ -925,7 +994,33 @@
           th.style.display = calcBogofActif ? 'none' : '';
         });
         var remiseControls = document.getElementById('calcRemiseControls');
-        if (remiseControls) remiseControls.style.display = calcBogofActif ? 'none' : '';
+        if (remiseControls) remiseControls.style.display = calcMode === 'pct' ? '' : 'none';
+        var flatControls = document.getElementById('calcFlatControls');
+        if (flatControls) flatControls.style.display = calcMode === 'flat' ? '' : 'none';
+        var toutControls = document.getElementById('calcToutControls');
+        if (toutControls) toutControls.style.display = calcMode === 'tout' ? '' : 'none';
+        var partPctControls = document.getElementById('calcPartPctControls');
+        if (partPctControls) partPctControls.style.display = (calcMode === 'flat' || calcMode === 'tout') ? 'none' : '';
+        var partDtControls = document.getElementById('calcPartDtControls');
+        if (partDtControls) partDtControls.style.display = (calcMode === 'flat' || calcMode === 'tout') ? '' : 'none';
+        document.querySelectorAll('#calcModeButtons button').forEach(function (btn) {
+          var actif = btn.getAttribute('data-mode') === calcMode;
+          btn.className = actif
+            ? 'px-3.5 py-1.5 rounded-full text-xs font-extrabold bg-[#FF2A6D] text-white shadow-sm transition cursor-pointer'
+            : 'px-3.5 py-1.5 rounded-full text-xs font-bold text-[#6C2BD9] hover:text-[#5521B5] transition cursor-pointer';
+        });
+        document.querySelectorAll('#calcFlatButtons button').forEach(function (btn) {
+          var v = parseFloat(btn.getAttribute('data-flat'));
+          btn.className = v === calcRemiseFlatDt
+            ? 'px-3 py-1.5 rounded-full text-xs font-extrabold bg-[#FF2A6D] text-white shadow-sm transition cursor-pointer'
+            : 'px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 hover:bg-[#F3EBFF] transition cursor-pointer';
+        });
+        document.querySelectorAll('#calcToutButtons button').forEach(function (btn) {
+          var v = parseFloat(btn.getAttribute('data-tout'));
+          btn.className = v === calcToutX
+            ? 'px-3 py-1.5 rounded-full text-xs font-extrabold bg-[#FF2A6D] text-white shadow-sm transition cursor-pointer'
+            : 'px-3 py-1.5 rounded-full text-xs font-bold bg-white text-[#6C2BD9] border border-purple-200 hover:bg-[#F3EBFF] transition cursor-pointer';
+        });
         var foodCostControls = document.getElementById('calcFoodCostControls');
         if (foodCostControls) foodCostControls.style.display = calcBogofActif ? '' : 'none';
         var foodCostInput = document.getElementById('calcFoodCostInput');
@@ -933,10 +1028,22 @@
           foodCostInput.value = String(calcFoodCostPct);
         }
 
+        var libelleRemise = calcMode === 'flat' ? 'Remise Flat -' + calcRemiseFlatDt + ' DT (TND)'
+          : calcMode === 'tout' ? 'Remise Tout à ' + calcToutX + ' DT (TND)'
+          : 'Remise -' + calcRemisePct + ' % (TND)';
         var thRemise = document.getElementById('calcThRemise');
-        if (thRemise) thRemise.textContent = 'Remise -' + calcRemisePct + ' % (TND)';
+        if (thRemise) thRemise.textContent = libelleRemise;
         var thRemiseTous = document.getElementById('calcThRemiseTous');
-        if (thRemiseTous) thRemiseTous.textContent = 'Remise -' + calcRemisePct + ' % (TND)';
+        if (thRemiseTous) thRemiseTous.textContent = libelleRemise;
+        var enDt = (calcMode === 'flat' || calcMode === 'tout');
+        ['calcThPartMax', 'calcThPartMaxTous'].forEach(function (id) {
+          var th = document.getElementById(id);
+          if (th) th.textContent = enDt ? 'Part. max proposée (DT)' : 'Part. max proposée (%)';
+        });
+        ['calcThPartChoisie', 'calcThPartChoisieTous'].forEach(function (id) {
+          var th = document.getElementById(id);
+          if (th) th.textContent = enDt ? 'Part. choisie (DT)' : 'Part. choisie (%)';
+        });
 
         var label = document.getElementById('calcPeriodLabel');
         if (label) {
@@ -944,11 +1051,15 @@
           var filtreAm = getEffectiveAmFilter();
           label.textContent = 'Marque : ' + (isKool ? 'Kool' : 'Yassir') +
             ' • Période : ' + periode +
-            ' • Mode : ' + (calcBogofActif ? 'Bogof uniquement' : 'Offre article uniquement') +
+            ' • Mode : ' + (calcMode === 'bogof' ? 'Bogof uniquement' : calcMode === 'flat' ? 'Discount Flat' : calcMode === 'tout' ? 'Tout à ' + calcToutX + ' DT' : 'Offre article %') +
             (calcBogofActif
               ? ' • Food cost 2ème : ' + Number(calcFoodCostPct).toFixed(2) + ' % du prix propre'
+              : calcMode === 'flat' ? ' • Remise Flat : -' + calcRemiseFlatDt + ' DT'
+              : calcMode === 'tout' ? ' • Prix affiché : ' + calcToutX + ' DT'
               : ' • Remise article : -' + calcRemisePct + ' %') +
-            ' • Participation : ' + (calcPartManuellePct === null ? 'max proposé par article' : 'manuelle ' + Number(calcPartManuellePct).toFixed(2) + ' %') +
+            ' • Participation : ' + ((calcMode === 'flat' || calcMode === 'tout')
+              ? (calcPartManuelleDt === null ? 'max proposé DT par article' : 'manuelle ' + Number(calcPartManuelleDt).toFixed(2) + ' DT')
+              : (calcPartManuellePct === null ? 'max proposé par article' : 'manuelle ' + Number(calcPartManuellePct).toFixed(2) + ' %')) +
             ' • Périmètre : ' + (filtreAm === 'ALL' ? 'tous les portefeuilles' : filtreAm);
         }
 
@@ -1152,6 +1263,14 @@
             'Bogof part restaurant (TND)',
             'Bogof restaurant reçoit (TND)', 'Bogof net plateforme (TND)'
           ]);
+        } else if (calcMode === 'flat' || calcMode === 'tout') {
+          headers = headers.concat([
+            calcMode === 'flat' ? 'Remise Flat (DT)' : 'Tout à (DT)', 'Prix net après remise (TND)',
+            'Montant remise (TND)', 'Commission plateforme (TND)',
+            'Participation max proposée (DT)', 'Participation choisie (DT)',
+            'Participation plateforme (TND)', 'Part restaurant (TND)',
+            'Restaurant reçoit (TND)', 'Net plateforme (TND)'
+          ]);
         } else {
           headers = headers.concat([
             'Remise %', 'Prix net après remise (TND)',
@@ -1194,6 +1313,20 @@
                 calc ? calc.bogof.restoRecoit : '',
                 calc ? calc.bogof.plateformeNet : ''
               ]);
+            } else if (calcMode === 'flat' || calcMode === 'tout') {
+              var calcDtExp = calculateurCalcDt(article, taux);
+              row = row.concat([
+                calcMode === 'flat' ? calcRemiseFlatDt : calcToutX,
+                calcDtExp ? calcDtExp.prixNet : '',
+                calcDtExp ? calcDtExp.montantRemise : '',
+                calcDtExp ? calcDtExp.commission : '',
+                calcDtExp ? calcDtExp.participationMaxDt : '',
+                calcDtExp ? calcDtExp.participationDt : '',
+                calcDtExp ? calcDtExp.partPlateforme : '',
+                calcDtExp ? calcDtExp.partRestaurant : '',
+                calcDtExp ? calcDtExp.restoRecoit : '',
+                calcDtExp ? calcDtExp.plateformeNet : ''
+              ]);
             } else {
               row = row.concat([
                 calcRemisePct,
@@ -1216,7 +1349,7 @@
 
         var dateStr = new Date().toISOString().slice(0, 10);
         var fileName = (isKool ? 'KOOL' : 'YASSIR') + '_Calculateur_Participation_' +
-          (bogofActif ? 'Bogof' : calcRemisePct + 'pct') + '_' + suffixe + '_' + dateStr + '.xlsx';
+          (bogofActif ? 'Bogof' : calcMode === 'flat' ? 'Flat' + calcRemiseFlatDt + 'DT' : calcMode === 'tout' ? 'ToutA' + calcToutX : calcRemisePct + 'pct') + '_' + suffixe + '_' + dateStr + '.xlsx';
         return { headers: headers, rows: rows, fileName: fileName };
       }
       window.yassirCalcConstruireExport = calculateurConstruireExport;
@@ -1315,13 +1448,44 @@
       // deux vues et l'export ; le food cost n'existe qu'en mode Bogof.
       window.yassirCalcSetBogof = function (actif) {
         calcBogofActif = !!actif;
+        calcMode = calcBogofActif ? 'bogof' : 'pct';
+        renderCalculateurPanel();
+      };
+      window.yassirCalcSetMode = function (mode) {
+        if (['pct', 'flat', 'tout', 'bogof'].indexOf(mode) === -1) return;
+        calcMode = mode;
+        calcBogofActif = mode === 'bogof';
+        renderCalculateurPanel();
+      };
+      window.yassirCalcSetFlat = function (dt) {
+        var v = parseFloat(dt);
+        if (CALCULATEUR_FLAT_DT.indexOf(v) === -1) return;
+        calcRemiseFlatDt = v;
+        renderCalculateurPanel();
+      };
+      window.yassirCalcSetTout = function (x) {
+        var v = parseFloat(x);
+        if (CALCULATEUR_TOUT_X.indexOf(v) === -1) return;
+        calcToutX = v;
+        renderCalculateurPanel();
+      };
+      window.yassirCalcSetPartManuelleDt = function (val) {
+        var txt = String(val === null || val === undefined ? '' : val).trim().replace(',', '.');
+        if (!txt) calcPartManuelleDt = null;
+        else {
+          var num = Number(txt);
+          calcPartManuelleDt = isFinite(num) ? Math.max(0, num) : null;
+        }
         renderCalculateurPanel();
       };
 
       window.yassirCalcResetPartManuelle = function () {
         calcPartManuellePct = null;
+        calcPartManuelleDt = null;
         var input = document.getElementById('calcPartManuelleInput');
         if (input) input.value = '';
+        var inputDt = document.getElementById('calcPartManuelleDtInput');
+        if (inputDt) inputDt.value = '';
         renderCalculateurPanel();
       };
 
