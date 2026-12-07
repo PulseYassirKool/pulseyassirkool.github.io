@@ -5752,3 +5752,36 @@ test('Calculateur Flat/Tout : participation DT, max commission plafonnée remise
   await wait(200);
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
+
+// ---- Cache serveur : UI proprio-only (mode off par défaut, AM inchangés) ----
+test('cache serveur : panneau proprio, statut, mode all avec confirm, AM sans accès', async () => {
+  store.delete('snapshot:mode');
+  const w = boot();
+  await login(w, 'proprio', 'Proprio-Test-123');
+  assert.equal(w.document.getElementById('syncSection').classList.contains('hidden'), false, 'section sync proprio visible');
+  assert.ok(w.document.getElementById('btnSyncServeur'), 'bouton Sync serveur absent');
+  assert.ok(w.document.getElementById('btnSnapshotRollback'), 'bouton rollback absent');
+  // Rendu statut complet
+  w.yassirSnapshotRenderStatus({ snapshotMode: 'off', activeVersion: 'snap-test', building: { version: 'snap-test2', startedAt: new Date().toISOString(), chunks: 42 }, finishedAt: new Date().toISOString(), counts: { 'yassir:data-nov': 1234 } });
+  const txt = w.document.getElementById('snapshotStatus').textContent;
+  assert.ok(txt.includes('Mode : off') && txt.includes('snap-test') && txt.includes('42 tranches') && txt.includes('1'), 'statut incomplet : ' + txt);
+  // Mode all refusé au confirm : aucun changement serveur
+  w.confirm = () => false;
+  await w.yassirSnapshotSetMode('all');
+  assert.equal(store.get('snapshot:mode') || 'off', 'off', 'mode all appliqué sans confirm');
+  // Mode all accepté puis retour off
+  w.confirm = () => true;
+  await w.yassirSnapshotSetMode('all');
+  assert.equal(store.get('snapshot:mode'), 'all');
+  await w.yassirSnapshotSetMode('off');
+  assert.equal(store.get('snapshot:mode'), 'off');
+  // AM : section cachée, actions no-op
+  const w2 = boot();
+  await login(w2, 'omar.beldi', 'Omar-Test-12345');
+  assert.equal(w2.document.getElementById('syncSection').classList.contains('hidden'), true, 'section sync visible AM');
+  w2.confirm = () => true;
+  await w2.yassirSnapshotSetMode('all');
+  assert.equal(store.get('snapshot:mode'), 'off', 'AM a changé le mode');
+  assert.equal(await w2.yassirSnapshotRefreshStatus(), null, 'AM a lu le statut');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});

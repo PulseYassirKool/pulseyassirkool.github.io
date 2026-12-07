@@ -626,6 +626,23 @@
                     <span id="labelSyncKoolSheets" class="lmd-nav-label truncate">Sync Kool (Oct, Nov & Comm.)</span>
                   </button>
                 </div>
+                <div id="snapshotServerBlock" class="space-y-1 border-t border-white/10 pt-1">
+                  <p class="px-2.5 pt-1 text-[10px] font-bold text-white/85">Cache serveur (proprio)</p>
+                  <div id="snapshotStatus" class="px-2.5 text-[11px] leading-relaxed text-white/70">État non chargé.</div>
+                  <button id="btnSyncServeur" type="button" onclick="window.yassirSnapshotSyncServeur()" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-white/85 hover:bg-white/10 transition cursor-pointer">
+                    <i class="fa-solid fa-server text-xs w-4 text-center text-[#00BFA5]"></i>
+                    <span class="lmd-nav-label truncate">Sync serveur</span>
+                  </button>
+                  <div class="flex gap-1 px-2.5">
+                    <button id="btnSnapshotModeOff" type="button" onclick="window.yassirSnapshotSetMode('off')" class="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 text-white/85 hover:bg-white/20 transition cursor-pointer">Off</button>
+                    <button id="btnSnapshotModeProprio" type="button" onclick="window.yassirSnapshotSetMode('proprio')" class="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 text-white/85 hover:bg-white/20 transition cursor-pointer">Proprio</button>
+                    <button id="btnSnapshotModeAll" type="button" onclick="window.yassirSnapshotSetMode('all')" class="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 text-white/85 hover:bg-white/20 transition cursor-pointer">Tous</button>
+                  </div>
+                  <button id="btnSnapshotRollback" type="button" onclick="window.yassirSnapshotRollback()" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-white/85 hover:bg-white/10 transition cursor-pointer">
+                    <i class="fa-solid fa-rotate-left text-xs w-4 text-center text-[#FFD100]"></i>
+                    <span class="lmd-nav-label truncate">Rollback version précédente</span>
+                  </button>
+                </div>
               </div>
               <button id="btnOpenActivityLog" type="button" onclick="window.yassirOuvrirJournalActivite()" class="hidden w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-white/85 hover:bg-white/10 transition cursor-pointer">
                 <i class="fa-solid fa-clock-rotate-left text-xs w-4 text-center text-[#00BFA5]"></i>
