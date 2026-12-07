@@ -11,7 +11,13 @@ import {
 
 export const SNAPSHOT_SLICE_ROWS = { 'data-oct': 500, 'data-nov': 500 };
 export const SNAPSHOT_DEFAULT_SLICE = 2000;
-export const SNAPSHOT_ALARM_MS = 1100; // quota Sheets 60 lectures/min
+// Quota Sheets : 60 lectures/min/compte. Le front espace ses tranches de
+// 2 s ; à 1,1 s l'alarme dépassait le quota (sonde en-têtes + tranche =
+// parfois 2 lectures) → 429, et UNE erreur abandonnait toute la version
+// sans rien afficher (constaté en live le 2026-12-07). D'où : 2,1 s entre
+// tranches + reprises avec attente (65 s sur 429) avant abandon.
+export const SNAPSHOT_ALARM_MS = 2100;
+export const SNAPSHOT_MAX_RETRIES = 5;
 // Sources par marque (miroir des usages front).
 export const SNAPSHOT_PLAN = [
   ...['portfolios', 'commissions', 'offres', 'bogof', 'budget', 'statuts', 'hist2025', 'data-oct', 'data-nov']
@@ -36,7 +42,7 @@ function coordinator(env) {
 }
 export async function snapshotState(env) {
   const stub = coordinator(env);
-  if (!stub) return { activeVersion: null, building: null, manifest: null };
+  if (!stub) return { activeVersion: null, building: null, manifest: null, lastFailed: null };
   const res = await stub.fetch('https://do/state');
   return res.json();
 }
@@ -60,12 +66,16 @@ export class SyncCoordinator {
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/state') {
-      const [activeVersion, building, manifest] = await Promise.all([
+      const [activeVersion, building, manifest, lastFailed] = await Promise.all([
         this.state.storage.get('activeVersion'),
         this.state.storage.get('building'),
         this.state.storage.get('manifest'),
+        this.state.storage.get('lastFailed'),
       ]);
-      return Response.json({ activeVersion: activeVersion || null, building: building || null, manifest: manifest || null });
+      return Response.json({
+        activeVersion: activeVersion || null, building: building || null,
+        manifest: manifest || null, lastFailed: lastFailed || null,
+      });
     }
     if (url.pathname === '/start' && request.method === 'POST') {
       const building = await this.state.storage.get('building');
@@ -74,6 +84,7 @@ export class SyncCoordinator {
       const b = {
         version, startedAt: new Date().toISOString(), planIdx: 0,
         tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, chunks: 0, tabsMeta: {},
+        retries: 0, lastError: null, step: null,
       };
       await this.state.storage.put('building', b);
       await this.state.storage.setAlarm(Date.now() + 50);
@@ -98,11 +109,13 @@ export class SyncCoordinator {
     const b = await this.state.storage.get('building');
     if (!b) return;
     const owner = { username: 'snapshot', role: 'owner', amName: null };
+    const fetchImpl = this.fetchImpl || fetch;
     try {
       if (b.planIdx >= SNAPSHOT_PLAN.length) return this.finish(b);
       const { brand, source } = SNAPSHOT_PLAN[b.planIdx];
+      b.step = `${brand}:${source}` + (b.tabs ? `:${b.tabs[b.tabIdx] || ''}:${b.slice}` : ':tabs');
       if (!b.tabs) {
-        const t = await getSheetsTabs(this.env, owner, source, brand);
+        const t = await getSheetsTabs(this.env, owner, source, brand, fetchImpl);
         b.tabs = t.tabs || [];
         b.tabIdx = 0; b.slice = 0;
         b.tabsMeta[`${brand}:${source}`] = b.tabs;
@@ -110,7 +123,7 @@ export class SyncCoordinator {
       } else {
         const tab = b.tabs[b.tabIdx];
         const sliceSize = SNAPSHOT_SLICE_ROWS[source] || SNAPSHOT_DEFAULT_SLICE;
-        const res = await getSheetsSlice(this.env, owner, source, brand, { tab, slice: b.slice, sliceSize });
+        const res = await getSheetsSlice(this.env, owner, source, brand, { tab, slice: b.slice, sliceSize }, fetchImpl);
         if (res.skipped && b.slice === 0) b.failedTabs++;
         await this.env.PULSE_KV.put(
           snapshotChunkKey(b.version, brand, source, tab, b.slice),
@@ -125,14 +138,28 @@ export class SyncCoordinator {
         } else b.slice++;
       }
     } catch (e) {
-      b.failedTabs++;
+      // Erreur transitoire (quota 429, 502 Google, KV) : on REPREND la même
+      // étape après attente, au lieu d'abandonner toute la version sur la
+      // première erreur. Abandon seulement après SNAPSHOT_MAX_RETRIES,
+      // avec lastFailed exposé dans le statut (jamais silencieux).
+      b.retries = (b.retries || 0) + 1;
       b.lastError = String((e && e.message) || e).slice(0, 200);
-      // Échec d'une tranche : on abandonne la version (jamais de bascule
-      // partielle), l'ancienne version reste active.
-      await this.state.storage.put('lastFailed', b);
-      await this.state.storage.delete('building');
+      b.lastErrorStatus = (e && e.status) || null;
+      if (b.retries > SNAPSHOT_MAX_RETRIES) {
+        b.failedTabs++;
+        await this.state.storage.put('lastFailed', {
+          ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
+          reason: b.lastError,
+        });
+        await this.state.storage.delete('building');
+        return;
+      }
+      await this.state.storage.put('building', b);
+      const wait = b.lastErrorStatus === 429 ? 65000 : Math.min(60000, 5000 * 2 ** (b.retries - 1));
+      await this.state.storage.setAlarm(Date.now() + wait);
       return;
     }
+    b.retries = 0; b.lastError = null; b.lastErrorStatus = null;
     await this.state.storage.put('building', b);
     await this.state.storage.setAlarm(Date.now() + SNAPSHOT_ALARM_MS);
   }
@@ -147,7 +174,10 @@ export class SyncCoordinator {
     const v = validateSnapshot(manifest, prevManifest);
     await this.state.storage.delete('building');
     if (!v.ok) {
-      await this.state.storage.put('lastFailed', { ...b, reason: v.reason });
+      await this.state.storage.put('lastFailed', {
+        ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
+        reason: v.reason, lastError: v.reason,
+      });
       return;
     }
     await this.env.PULSE_KV.put(snapshotManifestKey(b.version), JSON.stringify(manifest));
@@ -158,6 +188,7 @@ export class SyncCoordinator {
     // Bascule atomique : pointeur + manifeste dans le DO (cohérence forte).
     await this.state.storage.put('manifest', manifest);
     await this.state.storage.put('activeVersion', b.version);
+    await this.state.storage.delete('lastFailed');
   }
 }
 

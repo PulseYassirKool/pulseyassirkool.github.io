@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handle, hashPassword } from '../src/index.js';
-import { SyncCoordinator, snapshotChunkKey, validateSnapshot } from '../src/snapshot.js';
+import { SyncCoordinator, snapshotChunkKey, validateSnapshot, SNAPSHOT_MAX_RETRIES } from '../src/snapshot.js';
+import { generateKeyPairSync } from 'node:crypto';
 
 const kvStore = new Map();
 const kv = {
@@ -15,8 +16,9 @@ const doState = { storage: {
   get: async (k) => doStore.get(k),
   put: async (k, v) => { doStore.set(k, v); },
   delete: async (k) => { doStore.delete(k); },
-  setAlarm: async () => {},
+  setAlarm: async (t) => { alarmTimes.push(t); },
 } };
+const alarmTimes = [];
 let env;
 const coordinator = new SyncCoordinator(doState, null);
 const envBase = {
@@ -96,4 +98,61 @@ test('validation anti-rétrécissement + échec onglet', () => {
   assert.equal(validateSnapshot({ failedTabs: 0, counts: { a: 1000 } }, { counts: { a: 1000 } }).ok, true);
   assert.equal(validateSnapshot({ failedTabs: 0, counts: { a: 500 } }, { counts: { a: 1000 } }).ok, false);
   assert.equal(validateSnapshot({ failedTabs: 1, counts: {} }, null).ok, false);
+});
+
+// Régression live 2026-12-07 : building disparaissait sans activeVersion ni
+// erreur (1re erreur d'alarme = abandon + lastFailed jamais exposé).
+test('alarme : erreur transitoire reprise, pas abandon, statut visible', async () => {
+  doStore.delete('building'); doStore.delete('lastFailed');
+  kvStore.set('config', JSON.stringify({ live: {}, kool: {} })); // plan sans ID -> 502
+  const start = await call('POST', '/api/snapshot/sync', {}, ownerToken);
+  assert.equal(start.status, 200);
+  const version = start.json.version;
+  await coordinator.alarm();
+  // Building toujours là, reprise comptée, erreur visible dans le statut.
+  assert.ok(doStore.get('building'), 'building abandonné sur 1re erreur');
+  assert.equal(doStore.get('building').retries, 1);
+  let st = await call('GET', '/api/snapshot/status', null, ownerToken);
+  assert.equal(st.json.building.version, version);
+  assert.ok(st.json.building.lastError, 'lastError building absent du statut');
+  assert.ok(alarmTimes.length > 0, 'alarme de reprise non programmée');
+
+  // Reprise réussie : config réparée + Sheets simulé -> tabs puis tranche KV.
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    type: 'service_account', client_email: 'sa@test.iam.gserviceaccount.com',
+    private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  });
+  kvStore.set('config', JSON.stringify({
+    live: { PORTFOLIOS_SHEET_ID: 'sheet1234567890', PORTFOLIOS_TABS: [{ am: 'Omar Beldi', tab: 'Omar Beldi' }] },
+    kool: {},
+  }));
+  coordinator.fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (u.includes('fields=sheets.properties')) return Response.json({ sheets: [{ properties: { sheetId: 1, title: 'Omar Beldi' } }] });
+    return Response.json({ values: [['Ville', 'Segment', 'Restaurant'], ['Tunis', 'Food', 'Resto A']] });
+  };
+  await coordinator.alarm(); // tabs
+  assert.deepEqual(doStore.get('building').tabs, ['Omar Beldi']);
+  assert.equal(doStore.get('building').retries, 0);
+  await coordinator.alarm(); // tranche 0 -> chunk KV
+  assert.ok(kvStore.has(snapshotChunkKey(version, 'yassir', 'portfolios', 'Omar Beldi', 0)), 'chunk absent');
+  assert.equal(doStore.get('building').counts['yassir:portfolios'], 1);
+  coordinator.fetchImpl = null;
+});
+
+test('alarme : épuisement des reprises -> failedVersion + lastError au statut', async () => {
+  const b = doStore.get('building');
+  assert.ok(b, 'building absent avant épuisement');
+  kvStore.set('config', JSON.stringify({ live: {}, kool: {} }));
+  b.tabs = null; b.retries = SNAPSHOT_MAX_RETRIES;
+  doStore.set('building', b);
+  await coordinator.alarm();
+  assert.equal(doStore.get('building'), undefined);
+  const st = await call('GET', '/api/snapshot/status', null, ownerToken);
+  assert.equal(st.json.building, null);
+  assert.equal(st.json.failedVersion, b.version);
+  assert.ok(st.json.lastError, 'lastError absent du statut après échec');
+  assert.ok(st.json.lastFailed && st.json.lastFailed.step, 'étape échec absente');
 });

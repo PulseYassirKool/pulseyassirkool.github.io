@@ -38,9 +38,15 @@
         snapshotLigne(box, 'Mode', d.snapshotMode || 'off');
         snapshotLigne(box, 'Version active', d.activeVersion || 'aucune');
         if (d.building) {
-          snapshotLigne(box, 'Synchro en cours', (d.building.version || '') + ' — ' + (d.building.chunks || 0) + ' tranches, depuis ' + snapshotFmtDate(d.building.startedAt));
+          snapshotLigne(box, 'Synchro en cours', (d.building.version || '') + ' — ' + (d.building.chunks || 0) + ' tranches, depuis ' + snapshotFmtDate(d.building.startedAt)
+            + (d.building.step ? ' — étape ' + d.building.step : '')
+            + (d.building.retries ? ' — reprise ' + d.building.retries + (d.building.lastError ? ' (' + d.building.lastError + ')' : '') : ''));
         } else {
           snapshotLigne(box, 'Synchro en cours', 'non');
+        }
+        if (d.failedVersion || d.lastError) {
+          snapshotLigne(box, 'Dernier échec', (d.failedVersion || '') + (d.lastError ? ' — ' + d.lastError : '')
+            + (d.lastFailed && d.lastFailed.step ? ' — étape ' + d.lastFailed.step : ''));
         }
         snapshotLigne(box, 'Dernière synchro', snapshotFmtDate(d.finishedAt));
         if (d.counts && typeof d.counts === 'object') {

@@ -440,8 +440,12 @@ export async function handle(request, env) {
   // ---------- Cache serveur snapshot (parallèle, mode off par défaut) ----------
   if (path === '/api/snapshot/status' && method === 'GET') {
     const [mode, state] = await Promise.all([getSnapshotMode(env), snapshotState(env)]);
+    const lf = state.lastFailed || null;
     return reply({ snapshotMode: mode, activeVersion: state.activeVersion,
-      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks } : null,
+      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks, step: state.building.step || null, retries: state.building.retries || 0, lastError: state.building.lastError || null } : null,
+      failedVersion: lf ? (lf.failedVersion || lf.version || null) : null,
+      lastError: lf ? (lf.lastError || lf.reason || null) : null,
+      lastFailed: lf ? { version: lf.failedVersion || lf.version || null, failedAt: lf.failedAt || null, reason: lf.reason || lf.lastError || null, step: lf.step || null, chunks: lf.chunks || 0 } : null,
       finishedAt: state.manifest ? state.manifest.finishedAt : null,
       counts: state.manifest ? state.manifest.counts : null });
   }
