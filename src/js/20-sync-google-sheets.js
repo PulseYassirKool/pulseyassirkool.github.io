@@ -149,6 +149,10 @@
       }
       window.yassirNoterQuotaGoogle = yassirNoterQuotaGoogle;
       function yassirAppelerTranche(url) {
+        // Cache serveur : aucun quota Google, aucune file — lecture directe
+        // (sinon AM navigateur neuf attend 2 s × ~200 tranches, constaté
+        // 2026-12-08 : « Aucune donnée » après 2 min).
+        if (String(url).indexOf('/api/snapshot/') === 0) return PulseAuth.call('GET', url);
         // File d'attente globale : au plus une tranche toutes les 2 s,
         // même quand deux synchros (Yassir + Kool) tournent en parallèle.
         // Sur 429, la file attend la fin de la fenêtre de quota (60 s)
@@ -220,7 +224,11 @@
       function yassirSnapshotBase() {
         if (!_snapshotModePromise) {
           _snapshotModePromise = PulseAuth.call('GET', '/api/snapshot/status')
-            .then(function (d) { return d && d.snapshotMode && d.snapshotMode !== 'off' && d.activeVersion ? '/api/snapshot/' : '/api/sheets/'; })
+            .then(function (d) {
+              var mode = d && d.snapshotMode;
+              var eligible = mode === 'all' || (mode === 'proprio' && typeof isOwnerAdmin === 'function' && isOwnerAdmin());
+              return eligible && d.activeVersion ? '/api/snapshot/' : '/api/sheets/';
+            })
             .catch(function () { return '/api/sheets/'; });
         }
         return _snapshotModePromise;

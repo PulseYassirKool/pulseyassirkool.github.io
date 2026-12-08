@@ -5789,5 +5789,11 @@ test('cache serveur : panneau proprio, statut, mode all avec confirm, AM sans ac
   await w2.yassirSnapshotSetMode('all');
   assert.equal(store.get('snapshot:mode'), 'off', 'AM a changé le mode');
   assert.equal(await w2.yassirSnapshotRefreshStatus(), null, 'AM a lu le statut');
+  // AM navigateur neuf, mode proprio : base sheets (pas snapshot 404 en boucle)
+  store.set('snapshot:mode', 'proprio');
+  const w3 = boot();
+  await login(w3, 'omar.beldi', 'Omar-Test-12345');
+  assert.equal(await w3.yassirSnapshotBase(), '/api/sheets/', 'AM en mode proprio dirigé vers snapshot');
+  store.set('snapshot:mode', 'off');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
