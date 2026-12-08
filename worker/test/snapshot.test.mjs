@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handle, hashPassword } from '../src/index.js';
-import { SyncCoordinator, snapshotChunkKey, validateSnapshot, SNAPSHOT_MAX_RETRIES, SNAPSHOT_PLAN } from '../src/snapshot.js';
+import workerDefault, { handle, hashPassword, scheduled } from '../src/index.js';
+import { SyncCoordinator, snapshotChunkKey, snapshotSliceMetaKey, hashSnapshotChunk, validateSnapshot, SNAPSHOT_MAX_RETRIES, SNAPSHOT_PLAN } from '../src/snapshot.js';
 import { generateKeyPairSync } from 'node:crypto';
 
 const kvStore = new Map();
@@ -222,4 +222,99 @@ test('alarme : onglet en-têtes invalides ignoré, données valides activées', 
   const st = await call('GET', '/api/snapshot/status', null, ownerToken);
   assert.deepEqual(st.json.skippedTabs, ['kool:details-kool:30-06 dec'], 'skippedTabs absent du statut');
   assert.equal(st.json.activeVersion, 'v-skip');
+});
+
+
+// Incrémental horaire : tranche grosse source inchangée (hash identique)
+// réutilise le chunk KV de l'ancienne version, zéro écriture ; le
+// manifeste pointe dessus et la lecture suit la référence.
+test('incrémental : chunk inchangé réutilisé, lecture via ancienne version', async () => {
+  const prevChunkRaw = kvStore.get(snapshotChunkKey('v-skip', 'kool', 'details-kool', 'Feuille 1', 0));
+  assert.ok(prevChunkRaw, 'chunk précédent absent');
+  const hash = hashSnapshotChunk(prevChunkRaw);
+  doStore.set('activeVersion', 'v-skip');
+  doStore.set('manifest', {
+    version: 'v-skip', counts: { 'kool:details-kool': 2 }, tabsMeta: { 'kool:details-kool': ['Feuille 1'] },
+    skippedTabs: [], sliceMeta: {}, // manifeste pré-incrémental : bootstrap par hash du chunk KV
+  });
+  doStore.delete('kvWriteDay');
+  doStore.set('building', {
+    version: 'v-incr', startedAt: new Date().toISOString(), trigger: 'cron',
+    planIdx: SNAPSHOT_PLAN.length - 1, tabs: ['Feuille 1'], tabIdx: 0, slice: 0,
+    counts: {}, failedTabs: 0, skippedTabs: [], chunks: 0,
+    tabsMeta: { 'kool:details-kool': ['Feuille 1'] }, sliceMeta: {}, reusedChunks: 0, kvWrites: 0,
+    retries: 0, lastError: null, step: null,
+  });
+  coordinator.fetchImpl = async (url) => {
+    const u = decodeURIComponent(String(url));
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    return Response.json({ values: [
+      ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price'],
+      ['X1', '2026-12-06', 'Resto A', 'Pizza', 'Pizza Tonno', 1, 23.5],
+      ['X2', '2026-12-06', 'Resto A', 'Pizza', 'Pizza Polo', 2, 20],
+    ] });
+  };
+  await coordinator.alarm(); // tranche inchangée -> réutilisée
+  assert.equal(doStore.get('building').reusedChunks, 1, 'chunk non réutilisé');
+  assert.equal(doStore.get('building').kvWrites, 0, 'écriture KV malgré réutilisation');
+  assert.ok(!kvStore.has(snapshotChunkKey('v-incr', 'kool', 'details-kool', 'Feuille 1', 0)), 'chunk réécrit');
+  await coordinator.alarm(); // finish -> bascule
+  coordinator.fetchImpl = null;
+  assert.equal(doStore.get('activeVersion'), 'v-incr');
+  const manifest = doStore.get('manifest');
+  assert.equal(manifest.reusedChunks, 1);
+  assert.equal(manifest.sliceMeta[snapshotSliceMetaKey('kool', 'details-kool', 'Feuille 1', 0)].v, 'v-skip');
+  const st = await call('GET', '/api/snapshot/status', null, ownerToken);
+  assert.equal(st.json.reusedChunks, 1);
+  // Lecture : suit la référence vers le chunk v-skip.
+  const r = await call('GET', '/api/snapshot/details-kool?brand=kool&tab=Feuille%201&slice=0', null, ownerToken);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.rows.length, 2);
+  assert.equal(r.json.snapshotVersion, 'v-incr');
+});
+
+// Petites feuilles : réécrites à chaque run même si inchangées
+// (portefeuilles/commissions/offres visibles vite après changement proprio).
+test('incrémental : petite feuille toujours réécrite', async () => {
+  kvStore.set('config', JSON.stringify({
+    live: { PORTFOLIOS_SHEET_ID: 'sheet1234567890', PORTFOLIOS_TABS: [{ am: 'Omar Beldi', tab: 'Omar Beldi' }] },
+    kool: {},
+  }));
+  doStore.set('building', {
+    version: 'v-small', startedAt: new Date().toISOString(), trigger: 'cron',
+    planIdx: 0, tabs: ['Omar Beldi'], tabIdx: 0, slice: 0,
+    counts: {}, failedTabs: 0, skippedTabs: [], chunks: 0, tabsMeta: {},
+    sliceMeta: {}, reusedChunks: 0, kvWrites: 0, retries: 0, lastError: null, step: null,
+  });
+  coordinator.fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    return Response.json({ values: [['Ville', 'Segment', 'Restaurant'], ['Tunis', 'Food', 'Resto A']] });
+  };
+  await coordinator.alarm();
+  coordinator.fetchImpl = null;
+  assert.equal(doStore.get('building').reusedChunks, 0);
+  assert.equal(doStore.get('building').kvWrites, 1);
+  assert.ok(kvStore.has(snapshotChunkKey('v-small', 'yassir', 'portfolios', 'Omar Beldi', 0)));
+  doStore.delete('building');
+});
+
+// Cron horaire : scheduled() démarre, 2e cron saute si building,
+// garde budget écritures KV, lastCron visible au statut.
+test('cron horaire : démarrage, skip building, skip budget, lastCron', async () => {
+  doStore.delete('building'); doStore.delete('kvWriteDay'); doStore.delete('lastCron');
+  await scheduled({}, env, { waitUntil: () => {} });
+  assert.ok(doStore.get('building'), 'cron sans building');
+  assert.equal(doStore.get('building').trigger, 'cron');
+  assert.equal(doStore.get('lastCron').result, 'started');
+  await workerDefault.scheduled({}, env, { waitUntil: () => {} });
+  assert.equal(doStore.get('lastCron').result, 'skipped-building');
+  doStore.delete('building');
+  doStore.set('kvWriteDay', { day: new Date().toISOString().slice(0, 10), count: 899 });
+  await scheduled({}, env, { waitUntil: () => {} });
+  assert.equal(doStore.get('building'), undefined, 'cron démarré malgré budget');
+  assert.equal(doStore.get('lastCron').result, 'skipped-budget');
+  const st = await call('GET', '/api/snapshot/status', null, ownerToken);
+  assert.equal(st.json.lastCron.result, 'skipped-budget');
+  doStore.delete('kvWriteDay');
 });

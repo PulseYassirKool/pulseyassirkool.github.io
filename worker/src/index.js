@@ -6,7 +6,7 @@
 import { readSheetRange } from './google-sheets.js';
 import { getSheetsData, SHEET_SOURCES } from './sheets.js';
 import { askGemini } from './gemini.js';
-import { SyncCoordinator, getSnapshotSlice, getSnapshotMode, snapshotState, startSnapshotSync, rollbackSnapshot } from './snapshot.js';
+import { SyncCoordinator, getSnapshotSlice, getSnapshotMode, snapshotState, startSnapshotSync, rollbackSnapshot, scheduledSnapshot } from './snapshot.js';
 import { appendActivity, listActivity, clearActivity, ACTIVITY_MAX_PER_HOUR, ACTIVITY_TYPES } from './activity-log.js';
 
 const ROLES = ['owner', 'viewer_all', 'am', 'market_am'];
@@ -442,7 +442,10 @@ export async function handle(request, env) {
     const [mode, state] = await Promise.all([getSnapshotMode(env), snapshotState(env)]);
     const lf = state.lastFailed || null;
     return reply({ snapshotMode: mode, activeVersion: state.activeVersion,
-      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks, step: state.building.step || null, retries: state.building.retries || 0, lastError: state.building.lastError || null, skippedTabs: state.building.skippedTabs || [] } : null,
+      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks, step: state.building.step || null, retries: state.building.retries || 0, lastError: state.building.lastError || null, skippedTabs: state.building.skippedTabs || [], trigger: state.building.trigger || 'manual', reusedChunks: state.building.reusedChunks || 0, kvWrites: state.building.kvWrites || 0 } : null,
+      lastCron: state.lastCron || null,
+      reusedChunks: state.manifest ? (state.manifest.reusedChunks || 0) : 0,
+      kvWrites: state.manifest ? (state.manifest.kvWrites || 0) : 0,
       failedVersion: lf ? (lf.failedVersion || lf.version || null) : null,
       lastError: lf ? (lf.lastError || lf.reason || null) : null,
       lastFailed: lf ? { version: lf.failedVersion || lf.version || null, failedAt: lf.failedAt || null, reason: lf.reason || lf.lastError || null, step: lf.step || null, chunks: lf.chunks || 0, skippedTabs: lf.skippedTabs || [] } : null,
@@ -615,4 +618,10 @@ export async function handle(request, env) {
 }
 
 export { SyncCoordinator };
-export default { fetch: handle };
+// Cron horaire : synchro serveur incrémentale (voir snapshot.js).
+export async function scheduled(event, env, ctx) {
+  const run = scheduledSnapshot(env).catch(() => null);
+  if (ctx && ctx.waitUntil) ctx.waitUntil(run);
+  return run;
+}
+export default { fetch: handle, scheduled };

@@ -18,6 +18,40 @@ export const SNAPSHOT_DEFAULT_SLICE = 2000;
 // tranches + reprises avec attente (65 s sur 429) avant abandon.
 export const SNAPSHOT_ALARM_MS = 2100;
 export const SNAPSHOT_MAX_RETRIES = 5;
+// Incrémental horaire : les petites feuilles (portefeuilles, commissions,
+// offres, bogof, budget, statuts) sont réécrites à chaque run (changements
+// proprio visibles vite) ; les grosses sources réutilisent les chunks KV
+// inchangés (hash par tranche dans le manifeste), seuls les chunks modifiés
+// sont réécrits. Budget écritures KV gratuit = 1 000/j : garde à 900/j
+// (marge comptes/journal), abandon propre sans bascule si dépassé.
+export const SNAPSHOT_SMALL_SOURCES = ['portfolios', 'commissions', 'offres', 'bogof', 'budget', 'statuts'];
+export const SNAPSHOT_KV_WRITE_BUDGET_DAY = 900;
+export const SNAPSHOT_CRON = '0 * * * *';
+
+// Hash rapide non cryptographique (cyrb53 double) du JSON d'une tranche :
+// détecte un chunk inchangé sans relire KV. Collision négligeable ici.
+export function hashSnapshotChunk(str) {
+  let h1 = 0xdeadbeef; let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+export function snapshotSliceMetaKey(brand, source, tab, slice) {
+  return `${brand}:${source}:${encodeURIComponent(tab)}:${slice}`;
+}
+// Version KV réelle d'une tranche : réutilisée (ancienne version) ou
+// écrite dans la version du manifeste. Manifestes pré-incrémental : repli
+// sur manifest.version.
+export function snapshotSliceVersion(manifest, brand, source, tab, slice) {
+  const meta = manifest && manifest.sliceMeta
+    && manifest.sliceMeta[snapshotSliceMetaKey(brand, source, tab, slice)];
+  return (meta && meta.v) || (manifest && manifest.version);
+}
 // Sources par marque (miroir des usages front).
 export const SNAPSHOT_PLAN = [
   ...['portfolios', 'commissions', 'offres', 'bogof', 'budget', 'statuts', 'hist2025', 'data-oct', 'data-nov']
@@ -72,29 +106,55 @@ export class SyncCoordinator {
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/state') {
-      const [activeVersion, building, manifest, lastFailed] = await Promise.all([
+      const [activeVersion, building, manifest, lastFailed, lastCron] = await Promise.all([
         this.state.storage.get('activeVersion'),
         this.state.storage.get('building'),
         this.state.storage.get('manifest'),
         this.state.storage.get('lastFailed'),
+        this.state.storage.get('lastCron'),
       ]);
       return Response.json({
         activeVersion: activeVersion || null, building: building || null,
         manifest: manifest || null, lastFailed: lastFailed || null,
+        lastCron: lastCron || null,
       });
     }
     if (url.pathname === '/start' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const trigger = body && body.trigger === 'cron' ? 'cron' : 'manual';
       const building = await this.state.storage.get('building');
-      if (building) return Response.json({ ok: false, reason: 'synchro déjà en cours', building }, { status: 409 });
+      if (building) {
+        if (trigger === 'cron') {
+          await this.state.storage.put('lastCron', {
+            at: new Date().toISOString(), result: 'skipped-building', version: building.version,
+          });
+        }
+        return Response.json({ ok: false, reason: 'synchro déjà en cours', building }, { status: 409 });
+      }
+      if (trigger === 'cron') {
+        const day = await this.kvWriteDay();
+        if (day.count >= SNAPSHOT_KV_WRITE_BUDGET_DAY - 30) {
+          await this.state.storage.put('lastCron', {
+            at: new Date().toISOString(), result: 'skipped-budget', kvWritesToday: day.count,
+          });
+          return Response.json({ ok: false, reason: 'budget écritures KV du jour presque épuisé' }, { status: 409 });
+        }
+      }
       const version = String(Date.now());
       const b = {
-        version, startedAt: new Date().toISOString(), planIdx: 0,
+        version, startedAt: new Date().toISOString(), trigger, planIdx: 0,
         tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, skippedTabs: [], chunks: 0, tabsMeta: {},
+        sliceMeta: {}, reusedChunks: 0, kvWrites: 0,
         retries: 0, lastError: null, step: null,
       };
       await this.state.storage.put('building', b);
+      if (trigger === 'cron') {
+        await this.state.storage.put('lastCron', {
+          at: new Date().toISOString(), result: 'started', version,
+        });
+      }
       await this.state.storage.setAlarm(Date.now() + 50);
-      return Response.json({ ok: true, version });
+      return Response.json({ ok: true, version, trigger });
     }
     if (url.pathname === '/rollback' && request.method === 'POST') {
       const prev = await this.state.storage.get('previous');
@@ -109,6 +169,26 @@ export class SyncCoordinator {
       return Response.json({ ok: true, activeVersion: prev.version });
     }
     return new Response('not found', { status: 404 });
+  }
+
+  async kvWriteDay() {
+    const today = new Date().toISOString().slice(0, 10);
+    const cur = await this.state.storage.get('kvWriteDay');
+    return cur && cur.day === today ? cur : { day: today, count: 0 };
+  }
+  // Réserve 1 écriture KV du budget du jour (manifeste final réservé :
+  // les chunks s'arrêtent à budget-1). Lève une erreur non reprenable.
+  async reserveKvWrite(isManifest) {
+    const day = await this.kvWriteDay();
+    const limit = isManifest ? SNAPSHOT_KV_WRITE_BUDGET_DAY : SNAPSHOT_KV_WRITE_BUDGET_DAY - 1;
+    if (day.count >= limit) {
+      const e = new Error(`budget écritures KV du jour épuisé (${day.count}/${SNAPSHOT_KV_WRITE_BUDGET_DAY})`);
+      e.kvBudget = true;
+      throw e;
+    }
+    day.count++;
+    await this.state.storage.put('kvWriteDay', day);
+    return day.count;
   }
 
   async alarm() {
@@ -150,10 +230,32 @@ export class SyncCoordinator {
           b.tabIdx++; b.slice = 0;
           if (b.tabIdx >= b.tabs.length) { b.planIdx++; b.tabs = null; }
         } else {
-          await this.env.PULSE_KV.put(
-            snapshotChunkKey(b.version, brand, source, tab, b.slice),
-            JSON.stringify({ headers: res.headers, rows: res.rows, done: res.done, skipped: res.skipped }),
-          );
+          const payload = JSON.stringify({ headers: res.headers, rows: res.rows, done: res.done, skipped: res.skipped });
+          const hash = hashSnapshotChunk(payload);
+          const metaKey = snapshotSliceMetaKey(brand, source, tab, b.slice);
+          b.sliceMeta = b.sliceMeta || {};
+          const prevManifest = await this.state.storage.get('manifest');
+          let prevMeta = prevManifest && prevManifest.sliceMeta && prevManifest.sliceMeta[metaKey];
+          if (!SNAPSHOT_SMALL_SOURCES.includes(source) && !prevMeta && prevManifest && prevManifest.version) {
+            // Bootstrap incrémental : manifeste pré-incrémental sans
+            // sliceMeta — hash du chunk KV existant (lecture, pas
+            // d'écriture) pour réutiliser dès le premier run horaire
+            // au lieu de réécrire ~400 chunks.
+            const prevRaw = await this.env.PULSE_KV.get(
+              snapshotChunkKey(prevManifest.version, brand, source, tab, b.slice));
+            if (prevRaw) prevMeta = { v: prevManifest.version, h: hashSnapshotChunk(prevRaw) };
+          }
+          if (!SNAPSHOT_SMALL_SOURCES.includes(source) && prevMeta && prevMeta.h === hash && prevMeta.v) {
+            // Tranche inchangée : réutilise le chunk KV de l'ancienne
+            // version, aucune écriture. Le manifeste pointe dessus.
+            b.sliceMeta[metaKey] = { v: prevMeta.v, h: hash, rows: res.rows.length };
+            b.reusedChunks = (b.reusedChunks || 0) + 1;
+          } else {
+            await this.reserveKvWrite(false);
+            await this.env.PULSE_KV.put(snapshotChunkKey(b.version, brand, source, tab, b.slice), payload);
+            b.sliceMeta[metaKey] = { v: b.version, h: hash, rows: res.rows.length };
+            b.kvWrites = (b.kvWrites || 0) + 1;
+          }
           b.chunks++;
           const k = `${brand}:${source}`;
           b.counts[k] = (b.counts[k] || 0) + res.rows.length;
@@ -168,6 +270,15 @@ export class SyncCoordinator {
       // étape après attente, au lieu d'abandonner toute la version sur la
       // première erreur. Abandon seulement après SNAPSHOT_MAX_RETRIES,
       // avec lastFailed exposé dans le statut (jamais silencieux).
+      if (e && e.kvBudget) {
+        b.failedTabs++;
+        await this.state.storage.put('lastFailed', {
+          ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
+          reason: String(e.message || e), lastError: String(e.message || e),
+        });
+        await this.state.storage.delete('building');
+        return;
+      }
       b.retries = (b.retries || 0) + 1;
       b.lastError = String((e && e.message) || e).slice(0, 200);
       b.lastErrorStatus = (e && e.status) || null;
@@ -194,7 +305,9 @@ export class SyncCoordinator {
     const manifest = {
       version: b.version, startedAt: b.startedAt, finishedAt: new Date().toISOString(),
       counts: b.counts, failedTabs: b.failedTabs, skippedTabs: b.skippedTabs || [],
-      chunks: b.chunks, tabsMeta: b.tabsMeta,
+      chunks: b.chunks, tabsMeta: b.tabsMeta, sliceMeta: b.sliceMeta || {},
+      reusedChunks: b.reusedChunks || 0, kvWrites: (b.kvWrites || 0) + 1,
+      trigger: b.trigger || 'manual',
       sliceRows: SNAPSHOT_SLICE_ROWS, defaultSlice: SNAPSHOT_DEFAULT_SLICE,
     };
     const prevManifest = await this.state.storage.get('manifest');
@@ -204,6 +317,13 @@ export class SyncCoordinator {
       await this.state.storage.put('lastFailed', {
         ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
         reason: v.reason, lastError: v.reason,
+      });
+      return;
+    }
+    try { await this.reserveKvWrite(true); } catch (e) {
+      await this.state.storage.put('lastFailed', {
+        ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
+        reason: String((e && e.message) || e), lastError: String((e && e.message) || e),
       });
       return;
     }
@@ -226,7 +346,8 @@ async function portfolioSetFromSnapshot(env, manifest, me, brand) {
   for (const tab of tabs) {
     if (!normalizeName(tab).includes(normalizeName(me.amName || ''))) continue;
     for (let slice = 0; ; slice++) {
-      const raw = await env.PULSE_KV.get(snapshotChunkKey(manifest.version, brand, 'portfolios', tab, slice));
+      const raw = await env.PULSE_KV.get(snapshotChunkKey(
+        snapshotSliceVersion(manifest, brand, 'portfolios', tab, slice), brand, 'portfolios', tab, slice));
       if (!raw) break;
       const chunk = JSON.parse(raw);
       const sctx = sliceContextFromHeaders(chunk.headers || []);
@@ -288,7 +409,8 @@ export async function getSnapshotSlice(env, me, source, brand, opts = {}) {
       }
     }
   }
-  const raw = await env.PULSE_KV.get(snapshotChunkKey(manifest.version, brand, source, tab, slice));
+  const raw = await env.PULSE_KV.get(snapshotChunkKey(
+    snapshotSliceVersion(manifest, brand, source, tab, slice), brand, source, tab, slice));
   if (!raw) return { status: 404, body: { fallback: true, reason: 'chunk absent', snapshotVersion: manifest.version } };
   const chunk = JSON.parse(raw);
   let rows = chunk.rows || [];
@@ -312,11 +434,19 @@ export async function getSnapshotSlice(env, me, source, brand, opts = {}) {
   };
 }
 
-export async function startSnapshotSync(env) {
+export async function startSnapshotSync(env, opts = {}) {
   const stub = coordinator(env);
   if (!stub) return { status: 503, body: { error: 'Coordonnateur snapshot non configuré.' } };
-  const res = await stub.fetch('https://do/start', { method: 'POST' });
+  const res = await stub.fetch('https://do/start', {
+    method: 'POST', body: JSON.stringify({ trigger: opts.trigger === 'cron' ? 'cron' : 'manual' }),
+  });
   return { status: res.status, body: await res.json() };
+}
+// Cron horaire Cloudflare (wrangler [triggers] + cf.py schedules) :
+// démarre une synchro incrémentale ; le DO saute si building en cours ou
+// budget écritures KV presque épuisé, et note lastCron dans le statut.
+export async function scheduledSnapshot(env) {
+  return startSnapshotSync(env, { trigger: 'cron' });
 }
 export async function rollbackSnapshot(env) {
   const stub = coordinator(env);

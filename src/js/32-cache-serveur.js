@@ -49,6 +49,12 @@
             + (d.lastFailed && d.lastFailed.step ? ' — étape ' + d.lastFailed.step : ''));
         }
         snapshotLigne(box, 'Dernière synchro', snapshotFmtDate(d.finishedAt));
+        if (d.lastCron) {
+          snapshotLigne(box, 'Dernier cron (horaire)', snapshotFmtDate(d.lastCron.at) + ' — ' + (d.lastCron.result || ''));
+        }
+        if (d.reusedChunks || d.kvWrites) {
+          snapshotLigne(box, 'Incrémental', (d.reusedChunks || 0) + ' tranches réutilisées, ' + (d.kvWrites || 0) + ' écritures KV');
+        }
         // Onglets ignorés (en-têtes invalides/vides, ex. onglet Data Kool
         // mal placé dans le classeur Détails) : affichés, jamais bloquants.
         var ignores = [];
