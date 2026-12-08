@@ -442,11 +442,12 @@ export async function handle(request, env) {
     const [mode, state] = await Promise.all([getSnapshotMode(env), snapshotState(env)]);
     const lf = state.lastFailed || null;
     return reply({ snapshotMode: mode, activeVersion: state.activeVersion,
-      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks, step: state.building.step || null, retries: state.building.retries || 0, lastError: state.building.lastError || null } : null,
+      building: state.building ? { version: state.building.version, startedAt: state.building.startedAt, chunks: state.building.chunks, step: state.building.step || null, retries: state.building.retries || 0, lastError: state.building.lastError || null, skippedTabs: state.building.skippedTabs || [] } : null,
       failedVersion: lf ? (lf.failedVersion || lf.version || null) : null,
       lastError: lf ? (lf.lastError || lf.reason || null) : null,
-      lastFailed: lf ? { version: lf.failedVersion || lf.version || null, failedAt: lf.failedAt || null, reason: lf.reason || lf.lastError || null, step: lf.step || null, chunks: lf.chunks || 0 } : null,
+      lastFailed: lf ? { version: lf.failedVersion || lf.version || null, failedAt: lf.failedAt || null, reason: lf.reason || lf.lastError || null, step: lf.step || null, chunks: lf.chunks || 0, skippedTabs: lf.skippedTabs || [] } : null,
       finishedAt: state.manifest ? state.manifest.finishedAt : null,
+      skippedTabs: state.manifest ? (state.manifest.skippedTabs || []) : [],
       counts: state.manifest ? state.manifest.counts : null });
   }
   if (path === '/api/snapshot/sync' && method === 'POST') {

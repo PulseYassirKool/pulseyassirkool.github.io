@@ -5762,9 +5762,10 @@ test('cache serveur : panneau proprio, statut, mode all avec confirm, AM sans ac
   assert.ok(w.document.getElementById('btnSyncServeur'), 'bouton Sync serveur absent');
   assert.ok(w.document.getElementById('btnSnapshotRollback'), 'bouton rollback absent');
   // Rendu statut complet
-  w.yassirSnapshotRenderStatus({ snapshotMode: 'off', activeVersion: 'snap-test', building: { version: 'snap-test2', startedAt: new Date().toISOString(), chunks: 42 }, finishedAt: new Date().toISOString(), counts: { 'yassir:data-nov': 1234 } });
+  w.yassirSnapshotRenderStatus({ snapshotMode: 'off', activeVersion: 'snap-test', building: { version: 'snap-test2', startedAt: new Date().toISOString(), chunks: 42 }, finishedAt: new Date().toISOString(), counts: { 'yassir:data-nov': 1234 }, skippedTabs: ['kool:details-kool:30-06 dec'] });
   const txt = w.document.getElementById('snapshotStatus').textContent;
   assert.ok(txt.includes('Mode : off') && txt.includes('snap-test') && txt.includes('42 tranches') && txt.includes('1'), 'statut incomplet : ' + txt);
+  assert.ok(txt.includes('Onglets ignorés') && txt.includes('kool:details-kool:30-06 dec'), 'onglets ignorés invisibles : ' + txt);
   // Échec snapshot visible (régression live : building disparu sans erreur)
   w.yassirSnapshotRenderStatus({ snapshotMode: 'off', activeVersion: null, building: null, failedVersion: 'snap-ko', lastError: 'Quota Google Sheets dépassé.', lastFailed: { step: 'yassir:data-nov:Novembre:3' } });
   const txtKo = w.document.getElementById('snapshotStatus').textContent;

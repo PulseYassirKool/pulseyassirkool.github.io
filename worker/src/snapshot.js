@@ -47,8 +47,14 @@ export async function snapshotState(env) {
   return res.json();
 }
 
-// Validation avant bascule : aucun échec, anti-rétrécissement par source
-// (nouveau total < 95 % de l'ancien = refus, leçon synchro partielle 06/12).
+// Validation avant bascule : aucun échec dur (failedTabs = reprises
+// épuisées), anti-rétrécissement par source (nouveau total < 95 % de
+// l'ancien = refus, leçon synchro partielle 06/12). Les onglets ignorés
+// (skippedTabs : en-têtes invalides/vides, ex. onglet « 30-06 dec » du
+// classeur Détails portant les en-têtes Data Kool, constaté en live le
+// 2026-12-07 après 324 tranches) ne bloquent PAS la bascule — le front
+// les ignore de la même façon ; l'anti-rétrécissement reste le garde-fou
+// si un onglet ignoré contenait en fait beaucoup de données valides.
 export function validateSnapshot(manifest, previousManifest) {
   if (!manifest || manifest.failedTabs > 0) return { ok: false, reason: 'onglet en échec' };
   if (previousManifest && previousManifest.counts) {
@@ -83,7 +89,7 @@ export class SyncCoordinator {
       const version = String(Date.now());
       const b = {
         version, startedAt: new Date().toISOString(), planIdx: 0,
-        tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, chunks: 0, tabsMeta: {},
+        tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, skippedTabs: [], chunks: 0, tabsMeta: {},
         retries: 0, lastError: null, step: null,
       };
       await this.state.storage.put('building', b);
@@ -124,18 +130,38 @@ export class SyncCoordinator {
         const tab = b.tabs[b.tabIdx];
         const sliceSize = SNAPSHOT_SLICE_ROWS[source] || SNAPSHOT_DEFAULT_SLICE;
         const res = await getSheetsSlice(this.env, owner, source, brand, { tab, slice: b.slice, sliceSize }, fetchImpl);
-        if (res.skipped && b.slice === 0) b.failedTabs++;
-        await this.env.PULSE_KV.put(
-          snapshotChunkKey(b.version, brand, source, tab, b.slice),
-          JSON.stringify({ headers: res.headers, rows: res.rows, done: res.done, skipped: res.skipped }),
-        );
-        b.chunks++;
-        const k = `${brand}:${source}`;
-        b.counts[k] = (b.counts[k] || 0) + res.rows.length;
-        if (res.done) {
+        if (res.skipped) {
+          // Onglet aux en-têtes invalides (ou vide) : IGNORÉ, comme côté
+          // front (lireOnglet retourne false sur data.skipped) — pas un
+          // échec de version. Cas live 2026-12-07 : onglet « 30-06 dec »
+          // du classeur Détails Kool portant les en-têtes Data Kool
+          // (Annulée?…), onglet mal placé ; la synchro mourait à
+          // l'étape kool:details-kool:30-06 dec:0 après 324 tranches.
+          // On l'enregistre dans skippedTabs (manifeste + statut), on le
+          // retire de tabsMeta (les clients ne le demanderont jamais),
+          // aucun chunk écrit, et on continue. L'anti-rétrécissement de
+          // validateSnapshot protège si l'onglet contenait de vraies
+          // données de la source.
+          const label = `${brand}:${source}:${tab}`;
+          b.skippedTabs = b.skippedTabs || [];
+          if (!b.skippedTabs.includes(label)) b.skippedTabs.push(label);
+          const meta = b.tabsMeta[`${brand}:${source}`];
+          if (Array.isArray(meta)) b.tabsMeta[`${brand}:${source}`] = meta.filter((t) => t !== tab);
           b.tabIdx++; b.slice = 0;
           if (b.tabIdx >= b.tabs.length) { b.planIdx++; b.tabs = null; }
-        } else b.slice++;
+        } else {
+          await this.env.PULSE_KV.put(
+            snapshotChunkKey(b.version, brand, source, tab, b.slice),
+            JSON.stringify({ headers: res.headers, rows: res.rows, done: res.done, skipped: res.skipped }),
+          );
+          b.chunks++;
+          const k = `${brand}:${source}`;
+          b.counts[k] = (b.counts[k] || 0) + res.rows.length;
+          if (res.done) {
+            b.tabIdx++; b.slice = 0;
+            if (b.tabIdx >= b.tabs.length) { b.planIdx++; b.tabs = null; }
+          } else b.slice++;
+        }
       }
     } catch (e) {
       // Erreur transitoire (quota 429, 502 Google, KV) : on REPREND la même
@@ -167,7 +193,8 @@ export class SyncCoordinator {
   async finish(b) {
     const manifest = {
       version: b.version, startedAt: b.startedAt, finishedAt: new Date().toISOString(),
-      counts: b.counts, failedTabs: b.failedTabs, chunks: b.chunks, tabsMeta: b.tabsMeta,
+      counts: b.counts, failedTabs: b.failedTabs, skippedTabs: b.skippedTabs || [],
+      chunks: b.chunks, tabsMeta: b.tabsMeta,
       sliceRows: SNAPSHOT_SLICE_ROWS, defaultSlice: SNAPSHOT_DEFAULT_SLICE,
     };
     const prevManifest = await this.state.storage.get('manifest');

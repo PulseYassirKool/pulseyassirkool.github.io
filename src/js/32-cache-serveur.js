@@ -49,6 +49,14 @@
             + (d.lastFailed && d.lastFailed.step ? ' — étape ' + d.lastFailed.step : ''));
         }
         snapshotLigne(box, 'Dernière synchro', snapshotFmtDate(d.finishedAt));
+        // Onglets ignorés (en-têtes invalides/vides, ex. onglet Data Kool
+        // mal placé dans le classeur Détails) : affichés, jamais bloquants.
+        var ignores = [];
+        if (Array.isArray(d.skippedTabs)) ignores = ignores.concat(d.skippedTabs);
+        if (d.building && Array.isArray(d.building.skippedTabs)) {
+          d.building.skippedTabs.forEach(function (t) { if (ignores.indexOf(t) === -1) ignores.push(t); });
+        }
+        if (ignores.length) snapshotLigne(box, 'Onglets ignorés', ignores.join(', '));
         if (d.counts && typeof d.counts === 'object') {
           var cles = Object.keys(d.counts).sort();
           for (var i = 0; i < cles.length; i++) {

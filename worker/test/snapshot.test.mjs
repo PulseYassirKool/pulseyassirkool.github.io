@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handle, hashPassword } from '../src/index.js';
-import { SyncCoordinator, snapshotChunkKey, validateSnapshot, SNAPSHOT_MAX_RETRIES } from '../src/snapshot.js';
+import { SyncCoordinator, snapshotChunkKey, validateSnapshot, SNAPSHOT_MAX_RETRIES, SNAPSHOT_PLAN } from '../src/snapshot.js';
 import { generateKeyPairSync } from 'node:crypto';
 
 const kvStore = new Map();
@@ -98,6 +98,10 @@ test('validation anti-rétrécissement + échec onglet', () => {
   assert.equal(validateSnapshot({ failedTabs: 0, counts: { a: 1000 } }, { counts: { a: 1000 } }).ok, true);
   assert.equal(validateSnapshot({ failedTabs: 0, counts: { a: 500 } }, { counts: { a: 1000 } }).ok, false);
   assert.equal(validateSnapshot({ failedTabs: 1, counts: {} }, null).ok, false);
+  // Onglet ignoré (en-têtes invalides) : ne bloque pas, mais
+  // l'anti-rétrécissement protège toujours si les données valides chutent.
+  assert.equal(validateSnapshot({ failedTabs: 0, skippedTabs: ['kool:details-kool:30-06 dec'], counts: { a: 1000 } }, { counts: { a: 1000 } }).ok, true);
+  assert.equal(validateSnapshot({ failedTabs: 0, skippedTabs: ['kool:details-kool:30-06 dec'], counts: { a: 500 } }, { counts: { a: 1000 } }).ok, false);
 });
 
 // Régression live 2026-12-07 : building disparaissait sans activeVersion ni
@@ -155,4 +159,67 @@ test('alarme : épuisement des reprises -> failedVersion + lastError au statut',
   assert.equal(st.json.failedVersion, b.version);
   assert.ok(st.json.lastError, 'lastError absent du statut après échec');
   assert.ok(st.json.lastFailed && st.json.lastFailed.step, 'étape échec absente');
+});
+
+// Régression live 2026-12-07 : synchro serveur morte à 324 tranches sur
+// kool:details-kool:30-06 dec:0 — onglet du classeur Détails portant les
+// en-têtes Data Kool (Annulée?…) au lieu des en-têtes Détails. Le front
+// ignore les onglets aux en-têtes invalides ; le snapshot doit faire
+// pareil, enregistrer skippedTabs et activer les données valides.
+test('alarme : onglet en-têtes invalides ignoré, données valides activées', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    type: 'service_account', client_email: 'sa@test.iam.gserviceaccount.com',
+    private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  });
+  kvStore.set('config', JSON.stringify({ live: {}, kool: { ORDER_ITEMS_SHEET_ID: 'details123456789' } }));
+  doStore.delete('lastFailed');
+  doStore.set('activeVersion', 'v-prev');
+  doStore.set('manifest', { version: 'v-prev', counts: { 'kool:details-kool': 2 }, tabsMeta: {}, skippedTabs: [] });
+  doStore.set('building', {
+    version: 'v-skip', startedAt: new Date().toISOString(),
+    planIdx: SNAPSHOT_PLAN.length - 1, // kool:details-kool
+    tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, skippedTabs: [],
+    chunks: 0, tabsMeta: {}, retries: 0, lastError: null, step: null,
+  });
+  coordinator.fetchImpl = async (url) => {
+    const u = decodeURIComponent(String(url));
+    if (u.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (u.includes('fields=sheets.properties')) {
+      return Response.json({ sheets: [
+        { properties: { sheetId: 1, title: '30-06 dec' } },
+        { properties: { sheetId: 2, title: 'Feuille 1' } },
+      ] });
+    }
+    if (u.includes('30-06 dec')) {
+      // En-têtes Data Kool mal placés dans le classeur Détails.
+      return Response.json({ values: [
+        ['Annulée?', 'Lost Order', 'Raison', 'date', 'N° commande', 'ID Client', 'Restaurant', 'Montant Hors Frais', 'Remise'],
+        ['Non', '', '', '2026-12-06', 'X1', 'C1', 'Resto A', 20, 0],
+      ] });
+    }
+    return Response.json({ values: [
+      ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price'],
+      ['X1', '2026-12-06', 'Resto A', 'Pizza', 'Pizza Tonno', 1, 23.5],
+      ['X2', '2026-12-06', 'Resto A', 'Pizza', 'Pizza Polo', 2, 20],
+    ] });
+  };
+  await coordinator.alarm(); // tabs
+  await coordinator.alarm(); // onglet invalide -> ignoré, pas d'échec
+  assert.equal(doStore.get('building').failedTabs, 0, 'onglet invalide compté en échec');
+  assert.deepEqual(doStore.get('building').skippedTabs, ['kool:details-kool:30-06 dec']);
+  await coordinator.alarm(); // onglet valide -> chunk
+  await coordinator.alarm(); // finish -> bascule
+  coordinator.fetchImpl = null;
+  assert.equal(doStore.get('building'), undefined);
+  assert.equal(doStore.get('activeVersion'), 'v-skip', 'version valide non activée');
+  const manifest = doStore.get('manifest');
+  assert.deepEqual(manifest.skippedTabs, ['kool:details-kool:30-06 dec']);
+  assert.equal(manifest.counts['kool:details-kool'], 2);
+  assert.deepEqual(manifest.tabsMeta['kool:details-kool'], ['Feuille 1'], 'onglet invalide encore dans tabsMeta');
+  assert.ok(kvStore.has(snapshotChunkKey('v-skip', 'kool', 'details-kool', 'Feuille 1', 0)), 'chunk valide absent');
+  assert.ok(!kvStore.has(snapshotChunkKey('v-skip', 'kool', 'details-kool', '30-06 dec', 0)), 'chunk invalide écrit');
+  const st = await call('GET', '/api/snapshot/status', null, ownerToken);
+  assert.deepEqual(st.json.skippedTabs, ['kool:details-kool:30-06 dec'], 'skippedTabs absent du statut');
+  assert.equal(st.json.activeVersion, 'v-skip');
 });
