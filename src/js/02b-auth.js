@@ -79,6 +79,7 @@
         }
         return { adopt: adopt, store: store, clear: clear, call: call, log: logActivity, logoutServer: logoutServer };
       })();
+      window.PulseAuth = PulseAuth;
 
       function applyBootstrap(boot) {
         Object.assign(LIVE_SHEETS_CONFIG, boot.config.live || {});

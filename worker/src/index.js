@@ -451,6 +451,7 @@ export async function handle(request, env) {
       lastFailed: lf ? { version: lf.failedVersion || lf.version || null, failedAt: lf.failedAt || null, reason: lf.reason || lf.lastError || null, step: lf.step || null, chunks: lf.chunks || 0, skippedTabs: lf.skippedTabs || [] } : null,
       finishedAt: state.manifest ? state.manifest.finishedAt : null,
       skippedTabs: state.manifest ? (state.manifest.skippedTabs || []) : [],
+      globalAgg: state.manifest ? (state.manifest.globalAgg || {}) : {},
       counts: state.manifest ? state.manifest.counts : null });
   }
   if (path === '/api/snapshot/sync' && method === 'POST') {

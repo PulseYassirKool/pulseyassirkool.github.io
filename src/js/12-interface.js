@@ -204,6 +204,20 @@
         renderPolygonFilter();
 
         var globalStats = calculerStatsPourAm('ALL');
+        // AM + snapshot : lignes filtrées portefeuille, mais vue Global =
+        // agrégats marque du manifeste serveur (reçues/livrées/GMV).
+        try {
+          var _agg = window.yassirSnapshotGlobalAgg
+            && window.yassirSnapshotGlobalAgg[(typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'kool' : 'yassir'];
+          if (_agg && _agg.received > globalStats.totalRecues
+              && typeof isOwnerAdmin === 'function' && !isOwnerAdmin()) {
+            globalStats = Object.assign({}, globalStats, {
+              totalRecues: _agg.received, totalLivrees: _agg.delivered,
+              foodRecues: _agg.received, foodLivrees: _agg.delivered,
+              gmvLivrees: _agg.gmvDelivered || globalStats.gmvLivrees
+            });
+          }
+        } catch (e) {}
         var activeFilter = getEffectiveAmFilter();
         var currentStats = activeFilter === 'ALL' ? globalStats : calculerStatsPourAm(activeFilter);
 

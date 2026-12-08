@@ -259,6 +259,28 @@ export class SyncCoordinator {
           b.chunks++;
           const k = `${brand}:${source}`;
           b.counts[k] = (b.counts[k] || 0) + res.rows.length;
+          // Agrégats globaux marque (vue Global AM : données filtrées
+          // portefeuille, mais KPI globaux affichés comme avant).
+          if (['data-oct', 'data-nov', 'data-kool'].includes(source)) {
+            b.globalAgg = b.globalAgg || {};
+            const agg = b.globalAgg[brand] || (b.globalAgg[brand] = { received: 0, delivered: 0, gmvDelivered: 0 });
+            const norm = (h) => String(h || '').trim().toLowerCase();
+            const hi = {};
+            (res.headers || []).forEach((h, i) => { hi[norm(h)] = i; });
+            const iStatus = hi['status']; const iAnn = hi['annulée?'];
+            const iItem = hi['item total']; const iJ = hi['montant hors frais de livraison']; const iL = hi['remise'];
+            const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+            for (const row of res.rows) {
+              agg.received++;
+              const delivered = iStatus !== undefined
+                ? norm(row[iStatus]) === 'delivered'
+                : norm(row[iAnn]) !== 'oui';
+              if (delivered) {
+                agg.delivered++;
+                agg.gmvDelivered += iItem !== undefined ? num(row[iItem]) : num(row[iJ]) + num(row[iL]);
+              }
+            }
+          }
           if (res.done) {
             b.tabIdx++; b.slice = 0;
             if (b.tabIdx >= b.tabs.length) { b.planIdx++; b.tabs = null; }
@@ -304,7 +326,7 @@ export class SyncCoordinator {
   async finish(b) {
     const manifest = {
       version: b.version, startedAt: b.startedAt, finishedAt: new Date().toISOString(),
-      counts: b.counts, failedTabs: b.failedTabs, skippedTabs: b.skippedTabs || [],
+      counts: b.counts, globalAgg: b.globalAgg || {}, failedTabs: b.failedTabs, skippedTabs: b.skippedTabs || [],
       chunks: b.chunks, tabsMeta: b.tabsMeta, sliceMeta: b.sliceMeta || {},
       reusedChunks: b.reusedChunks || 0, kvWrites: (b.kvWrites || 0) + 1,
       trigger: b.trigger || 'manual',
@@ -339,8 +361,21 @@ export class SyncCoordinator {
   }
 }
 
+// Cache isolate : sans lui, CHAQUE tranche AM relit config KV +
+// portefeuille complet en KV (latence × ~200 tranches, AM neuf >2 min).
+const _portfolioCache = new Map();
+let _configCache = null;
+async function cachedConfig(env) {
+  if (!_configCache || Date.now() - _configCache.at > 60000) {
+    _configCache = { at: Date.now(), config: (await env.PULSE_KV.get('config', 'json')) || {} };
+  }
+  return _configCache.config;
+}
 // Portefeuille AM lu depuis le snapshot (aucune lecture Sheets).
 async function portfolioSetFromSnapshot(env, manifest, me, brand) {
+  const cacheKey = `${manifest.version}:${brand}:${me.amName || me.username || ''}`;
+  const hit = _portfolioCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 300000) return hit.set;
   const tabs = (manifest.tabsMeta && manifest.tabsMeta[`${brand}:portfolios`]) || [];
   const set = new Set();
   for (const tab of tabs) {
@@ -359,6 +394,7 @@ async function portfolioSetFromSnapshot(env, manifest, me, brand) {
       if (chunk.done) break;
     }
   }
+  _portfolioCache.set(cacheKey, { at: Date.now(), set });
   return set;
 }
 
@@ -393,7 +429,7 @@ export async function getSnapshotSlice(env, me, source, brand, opts = {}) {
   if (!tab) return { status: 400, body: { error: 'Onglet manquant.' } };
   // Validation onglet AM (même règle que getSheetsSlice).
   if (filteredRole) {
-    const config = (await env.PULSE_KV.get('config', 'json')) || {};
+    const config = await cachedConfig(env);
     const plan = resolveSourcePlan(config, source, brand);
     if (plan) {
       const allowed = await listAllowedTabs(env, me, plan, async () => { throw new Error('no-fetch'); })

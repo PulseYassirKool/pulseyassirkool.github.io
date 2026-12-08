@@ -5797,3 +5797,37 @@ test('cache serveur : panneau proprio, statut, mode all avec confirm, AM sans ac
   store.set('snapshot:mode', 'off');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
+
+// ---- Snapshot parallèle : AM neuf, tranches en lots (timing simulé) ----
+test('snapshot parallèle : 24 tranches en lots de 12, ordre préservé, < séquentiel', async () => {
+  store.set('snapshot:mode', 'off');
+  const w = boot();
+  await login(w, 'omar.beldi', 'Omar-Test-12345');
+  store.set('snapshot:mode', 'all');
+  w.yassirSnapshotBaseReset();
+  let inFlight = 0; let maxInFlight = 0;
+  const origCall = w.PulseAuth.call;
+  w.PulseAuth.call = (method, path) => {
+    if (path === '/api/snapshot/status') return Promise.resolve({ snapshotMode: 'all', activeVersion: 'v-test' });
+    if (path.includes('tabs=1')) return Promise.resolve({ tabs: ['Novembre'], snapshotVersion: 'v-test' });
+    const m = path.match(/slice=(\d+)/);
+    const slice = m ? Number(m[1]) : 0;
+    inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
+    return new Promise((resolve, reject) => setTimeout(() => {
+      inFlight -= 1;
+      if (slice >= 24) { const e = new Error('chunk absent'); e.status = 404; reject(e); return; }
+      resolve({ headers: ['order id', 'restaurant name'], rows: [['cmd-' + slice, 'Resto ' + slice]], done: slice === 23, snapshotVersion: 'v-test' });
+    }, 50));
+  };
+  const t0 = Date.now();
+  const rows = await w.yassirLireFeuilleViaApiTranches('data-nov', { brand: 'yassir' });
+  const elapsed = Date.now() - t0;
+  w.PulseAuth.call = origCall;
+  store.set('snapshot:mode', 'off');
+  assert.equal(rows.length, 25, 'en-têtes + 24 tranches : ' + rows.length);
+  assert.equal(rows[1][0], 'cmd-0');
+  assert.equal(rows[24][0], 'cmd-23', 'ordre des tranches préservé');
+  assert.ok(maxInFlight >= 8, 'concurrence insuffisante : ' + maxInFlight);
+  assert.ok(elapsed < 600, 'trop lent (séquentiel = 1200 ms) : ' + elapsed + ' ms');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});

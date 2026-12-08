@@ -225,6 +225,7 @@
         if (!_snapshotModePromise) {
           _snapshotModePromise = PulseAuth.call('GET', '/api/snapshot/status')
             .then(function (d) {
+              try { window.yassirSnapshotGlobalAgg = (d && d.globalAgg) || {}; } catch (e) {}
               var mode = d && d.snapshotMode;
               var eligible = mode === 'all' || (mode === 'proprio' && typeof isOwnerAdmin === 'function' && isOwnerAdmin());
               return eligible && d.activeVersion ? '/api/snapshot/' : '/api/sheets/';
@@ -234,6 +235,7 @@
         return _snapshotModePromise;
       }
       window.yassirSnapshotBase = yassirSnapshotBase;
+      window.yassirSnapshotBaseReset = function () { _snapshotModePromise = null; };
       function yassirLireFeuilleViaApiTranches(source, opts) {
         var o = opts || {};
         var brand = o.brand === 'kool' ? 'kool' : 'yassir';
@@ -243,12 +245,17 @@
         var allRows = null; // [en-têtes de référence, ...lignes alignées]
         var refHeaders = null;
         var firstSlicesDone = false;
-        function callSlice(tab, slice, attempt) {
+        function callSlice(tab, slice, attempt, speculative) {
           return yassirSnapshotBase().then(function (base) {
           return yassirAppelerTranche(base + encodeURIComponent(source) +
             '?brand=' + brand + '&tab=' + encodeURIComponent(tab) +
             '&slice=' + slice + '&sliceSize=' + sliceSize)
             .catch(function (err) {
+              // Tranche spéculative au-delà de la fin (lecture parallèle
+              // snapshot) : chunk absent = fin d'onglet, pas fallback Sheets.
+              if (speculative && err && err.status === 404 && base !== '/api/sheets/') {
+                return { rows: [], headers: [], done: true, speculativeEnd: true };
+              }
               if (err && err.status === 404 && base !== '/api/sheets/') {
                 return PulseAuth.call('GET', '/api/sheets/' + encodeURIComponent(source) +
                   '?brand=' + brand + '&tab=' + encodeURIComponent(tab) +
@@ -265,10 +272,10 @@
               var isQuota = err && err.status === 429;
               var maxRetries = isQuota ? SLICE_MAX_RETRIES_QUOTA : SLICE_MAX_RETRIES;
               if (attempt < maxRetries) {
-                if (isQuota) return callSlice(tab, slice, attempt + 1);
+                if (isQuota) return callSlice(tab, slice, attempt + 1, speculative);
                 var delay = SLICE_RETRY_DELAYS_MS[attempt] || 5000;
                 return new Promise(function (r) { setTimeout(r, delay); })
-                  .then(function () { return callSlice(tab, slice, attempt + 1); });
+                  .then(function () { return callSlice(tab, slice, attempt + 1, speculative); });
               }
               throw err;
             });
@@ -315,6 +322,50 @@
           }
           return lireTranche();
         }
+        // Snapshot : tranches en lots parallèles de 12 (aucun quota Google).
+        // Séquentiel = ~200 requêtes en série, AM neuf >2 min sans data
+        // (constaté 2026-12-08). Lots spéculatifs : au-delà de done, les
+        // réponses sont ignorées ; ordre tab/tranche préservé à l'assemblage.
+        var SNAPSHOT_PARALLEL = 12;
+        function lireOngletSnapshotParallele(tab) {
+          var start = 0;
+          function lot() {
+            var slices = [];
+            for (var i = 0; i < SNAPSHOT_PARALLEL; i++) slices.push(start + i);
+            return Promise.all(slices.map(function (s) {
+              return callSlice(tab, s, 0, s > 0).then(
+                function (data) { return { slice: s, data: data }; },
+                function (err) { return { slice: s, err: err }; });
+            })).then(function (results) {
+              results.sort(function (a, b) { return a.slice - b.slice; });
+              for (var j = 0; j < results.length; j++) {
+                var r = results[j];
+                if (r.err) throw r.err;
+                var data = r.data;
+                if (!data || data.skipped || data.speculativeEnd) return true;
+                var rows = Array.isArray(data.rows) ? data.rows : [];
+                var headers = Array.isArray(data.headers) ? data.headers : [];
+                if (headers.length === 0) return true;
+                if (allRows === null) {
+                  refHeaders = headers;
+                  allRows = [headers].concat(rows);
+                } else if (rows.length > 0) {
+                  allRows = allRows.concat(yassirAlignerLignesSurEnTetes(rows, headers, refHeaders));
+                }
+                if (onProgress) onProgress(source, tab, r.slice, !!data.done, allRows.length - 1);
+                if (!firstSlicesDone && r.slice >= 1 && onFirstSlices) {
+                  firstSlicesDone = true;
+                  onFirstSlices(allRows);
+                }
+                if (data.done !== false) return true;
+              }
+              start += SNAPSHOT_PARALLEL;
+              if (start >= 2000) return true;
+              return lot();
+            });
+          }
+          return lot();
+        }
         // La liste des onglets (?tabs=1) n'avait AUCUNE reprise : un 429
         // dessus faisait échouer la source entière immédiatement. Même
         // reprise que les tranches (429 : attente de la fenêtre, 60 s).
@@ -346,13 +397,14 @@
             var tabs = (t && Array.isArray(t.tabs)) ? t.tabs : [];
             if (tabs.length === 0) return [];
             var failedTabs = [];
+            var isSnapshot = !!(t && t.snapshotVersion);
             var seq = Promise.resolve();
             tabs.forEach(function (tab) {
               seq = seq.then(function () {
                 // Un onglet en échec (tranche en échec après reprises) ne
                 // doit pas faire perdre les autres onglets : on le saute
                 // et on continue (synchro partielle plutôt que vide).
-                return lireOnglet(tab).catch(function (err) {
+                return (isSnapshot ? lireOngletSnapshotParallele(tab) : lireOnglet(tab)).catch(function (err) {
                   failedTabs.push(tab);
                   try { console.warn('[Sync] onglet ignoré après échec : ' + tab, err && err.message ? err.message : err); } catch (e) {}
                   return false;
