@@ -452,6 +452,7 @@ export async function handle(request, env) {
       finishedAt: state.manifest ? state.manifest.finishedAt : null,
       skippedTabs: state.manifest ? (state.manifest.skippedTabs || []) : [],
       globalAgg: state.manifest ? (state.manifest.globalAgg || {}) : {},
+      globalAggDaily: state.manifest ? (state.manifest.globalAggDaily || {}) : {},
       counts: state.manifest ? state.manifest.counts : null });
   }
   if (path === '/api/snapshot/sync' && method === 'POST') {

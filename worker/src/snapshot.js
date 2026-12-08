@@ -56,7 +56,7 @@ export function snapshotSliceVersion(manifest, brand, source, tab, slice) {
 export const SNAPSHOT_PLAN = [
   ...['portfolios', 'commissions', 'offres', 'bogof', 'budget', 'statuts', 'hist2025', 'data-oct', 'data-nov']
     .map((source) => ({ brand: 'yassir', source })),
-  ...['portfolios', 'commissions', 'offres', 'bogof', 'budget', 'hist2025', 'data-kool', 'details-kool']
+  ...['portfolios', 'commissions', 'offres', 'bogof', 'budget', 'hist2025', 'details-kool', 'data-kool']
     .map((source) => ({ brand: 'kool', source })),
 ];
 
@@ -100,6 +100,367 @@ export function validateSnapshot(manifest, previousManifest) {
   }
   return { ok: true };
 }
+
+// ---------- Agrégats globaux quotidiens (vue Global AM par période) ----------
+// Le front AM ne reçoit que les lignes de son portefeuille ; les KPI
+// « Global » viennent d'agrégats marque accumulés ici pendant la synchro
+// serveur, PAR JOUR opérationnel (00:00–01:30 = veille, comme le front),
+// pour que le filtre de période s'applique aussi en vue Global.
+// Aucune ligne ne fuite : seuls des totaux journaliers sont exposés.
+const aggNorm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const aggNormSpace = (s) => aggNorm(s).replace(/\s+/g, ' ').trim();
+const aggAlias = (name) => (aggNormSpace(name) === 'wok time' ? 'Wok N Roll' : String(name ?? '').trim());
+function aggNum(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  if (typeof v === 'number') return Number.isFinite(v) && Math.abs(v) <= 1e7 ? v : 0;
+  const str = String(v).replace(/\s+/g, '');
+  if (/^\d{4}[-/](0?[1-9]|1[0-2])[-/]([0-2]?[0-9]|3[01])/.test(str)
+    || /^([0-2]?[0-9]|3[01])[./](0?[1-9]|1[0-2])[./]\d{2,4}/.test(str)
+    || /^(0?[1-9]|1[0-2])\/([0-2]?[0-9]|3[01])\/\d{2,4}/.test(str)) return 0;
+  const decPos = Math.max(str.lastIndexOf(','), str.lastIndexOf('.'));
+  let parsed;
+  if (decPos === -1) parsed = parseFloat(str.replace(/[^0-9\-+]/g, ''));
+  else {
+    const intPart = str.slice(0, decPos).replace(/[^0-9\-+]/g, '');
+    const decPart = str.slice(decPos + 1).replace(/[^0-9]/g, '');
+    parsed = parseFloat((intPart || '0') + '.' + (decPart || '0'));
+  }
+  return Number.isFinite(parsed) && Math.abs(parsed) <= 1e7 ? parsed : 0;
+}
+function aggPct(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  const num = typeof v === 'number' ? v : parseFloat(String(v).replace(/%/g, '').replace(',', '.').trim());
+  if (!Number.isFinite(num)) return 0;
+  return num > 0 && num < 1 ? Number((num * 100).toFixed(4)) : num;
+}
+export function aggParseIsoDate(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'number' && val > 25569) {
+    const dt = new Date(Math.round((val - 25569) * 86400000));
+    return dt.toISOString().slice(0, 10);
+  }
+  const str = String(val).trim();
+  let m = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (m) {
+    const p1 = +m[1]; const p2 = +m[2];
+    // DD/MM/YYYY prioritaire (même règle que parseOrderDayToIsoDate front,
+    // sans le garde « <= aujourd'hui » : les dates futures sont rejetées
+    // en amont par la synchro).
+    if (p2 >= 1 && p2 <= 12 && p1 >= 1 && p1 <= 31) return `${m[3]}-${String(p2).padStart(2, '0')}-${String(p1).padStart(2, '0')}`;
+    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) return `${m[3]}-${String(p1).padStart(2, '0')}-${String(p2).padStart(2, '0')}`;
+    return '';
+  }
+  m = str.match(/^Date\((\d+),(\d+),(\d+)/);
+  if (m) return `${m[1]}-${String(+m[2] + 1).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+  return '';
+}
+function aggOperationalIso(calendarIso, timeVal) {
+  if (!calendarIso) return '';
+  const m = String(timeVal ?? '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return calendarIso;
+  const sec = (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0));
+  if (sec > 90 * 60) return calendarIso;
+  const dt = new Date(calendarIso + 'T00:00:00Z');
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+function aggHeaderIdx(headers) {
+  const norm = (headers || []).map((h) => aggNorm(h));
+  const first = (name) => norm.indexOf(name);
+  const last = (name) => norm.lastIndexOf(name);
+  return { norm, first, last };
+}
+export function emptyAggCtx() {
+  return {
+    yassir: { commissions: {}, rules: [] },
+    kool: { commissions: {}, rules: [], bogof: [] },
+  };
+}
+// Contexte petit (commissions + règles) accumulé tranche par tranche,
+// persisté dans `building` : survit à une éviction du Durable Object.
+export function aggIngestContext(ctx, brand, source, headers, rows) {
+  if (!ctx[brand]) return;
+  const { norm } = aggHeaderIdx(headers);
+  const appIdx = norm.indexOf('app');
+  const brandOk = (row) => {
+    if (appIdx === -1) return true;
+    const v = aggNorm(row[appIdx]);
+    return !v || v === brand;
+  };
+  if (source === 'commissions') {
+    let iRest = norm.findIndex((h) => h.includes('restaurant') || h.includes('partenaire') || h.includes('nom') || h.includes('store'));
+    let iRate = norm.findIndex((h) => h.includes('commission') || h.includes('taux') || h.includes('%') || h.includes('facture'));
+    if (iRest === -1) iRest = 0;
+    if (iRate === -1) iRate = 1;
+    for (const row of rows || []) {
+      if (!row || !brandOk(row)) continue;
+      const name = String(row[iRest] ?? '').trim().toLowerCase();
+      let rate = aggNum(String(row[iRate] ?? '').replace(/%/g, ''));
+      if (rate > 0 && rate < 1) rate = Number((rate * 100).toFixed(4));
+      if (name && name !== 'restaurant' && name !== 'restaurant name' && rate > 0) ctx[brand].commissions[name] = rate;
+    }
+  } else if (source === 'offres') {
+    const find = (pred, dflt = -1) => { const i = norm.findIndex(pred); return i === -1 ? dflt : i; };
+    const iResto = find((h) => h.includes('restaurant') || h.includes('partenaire') || h.includes('store') || h.includes('enseigne') || h.includes('nom'), 1);
+    const iTag = find((h) => h === 'tag' || h.includes('type') || h.includes('categorie') || h.includes('offre'));
+    const iDetails = find((h) => h.includes('detail') || h.includes('libelle') || h.includes('description') || h.includes('condition'));
+    const iStart = find((h) => h.includes('start') || h.includes('debut'));
+    const iEnd = find((h) => h.includes('end') || h.includes('fin') || h.includes('expiration'));
+    const iPeriode = find((h) => h.includes('periode') || h.includes('campagne'));
+    for (const row of rows || []) {
+      if (!row || !brandOk(row)) continue;
+      const name = aggAlias(row[iResto]);
+      if (!name || aggNorm(name) === 'restaurant' || aggNorm(name) === 'restaurant name') continue;
+      let startDate = iStart !== -1 ? aggParseIsoDate(row[iStart]) : '';
+      let endDate = iEnd !== -1 ? aggParseIsoDate(row[iEnd]) : '';
+      const periode = iPeriode !== -1 ? String(row[iPeriode] ?? '').trim() : '';
+      if ((!startDate || !endDate) && periode) {
+        const rm = periode.match(/(\d{1,4}[/-]\d{1,2}[/-]\d{1,4})\s*(?:->|-|au|to)\s*(\d{1,4}[/-]\d{1,2}[/-]\d{1,4})/i);
+        if (rm) { startDate = startDate || aggParseIsoDate(rm[1]); endDate = endDate || aggParseIsoDate(rm[2]); }
+      }
+      ctx[brand].rules.push({
+        restaurant: name.toLowerCase(), restaurantNorm: aggNorm(name),
+        tag: iTag !== -1 ? String(row[iTag] ?? '').trim() : '',
+        details: iDetails !== -1 ? String(row[iDetails] ?? '').trim() : '',
+        startDate, endDate, periode,
+      });
+    }
+  } else if (source === 'bogof' && brand === 'kool') {
+    const find = (pred) => norm.findIndex(pred);
+    const iResto = find((h) => h === 'restaurant' || h === 'restaurant name');
+    const iArticle = find((h) => h === 'article');
+    let iPart = find((h) => h.includes('participation 2eme article'));
+    if (iPart === -1) iPart = find((h) => h.includes('participation'));
+    if (iResto === -1 || iArticle === -1 || iPart === -1) return;
+    for (const row of rows || []) {
+      if (!row) continue;
+      const name = aggAlias(row[iResto]);
+      const article = String(row[iArticle] ?? '').trim();
+      if (!name || !article || !(aggNum(row[iPart]) > 0)) continue;
+      ctx.kool.bogof.push({ restaurant: name, articleNorm: aggNormSpace(article) });
+    }
+  }
+}
+function aggArticleCorrespond(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const clean = (s) => s.replace(/^\d+\s*x?\s+/, '').split(' = ')[0]
+    .replace(/\s+(achete|achetee|achetes|offert|offerte|offerts)$/, '').trim();
+  const pairs = [[a, b], [clean(a), clean(b)]];
+  for (const [x, y] of pairs) {
+    if (!x || !y) continue;
+    if (x === y) return true;
+    if (Math.min(x.length, y.length) < 4) continue;
+    if (x.includes(y) || y.includes(x)) return true;
+  }
+  return false;
+}
+function aggEstTouteLaCarte(rl) {
+  const combined = aggNorm(`${rl.tag || ''} ${rl.details || ''} ${rl.periode || ''}`);
+  if (!combined) return true;
+  if (['article', 'pack', 'bogof', 'menu specifique', 'produit', 'super promo'].some((k) => combined.includes(k))) return false;
+  return true;
+}
+// Détails Kool (lus AVANT data-kool dans le plan) : ensemble des commandes
+// dont une ligne matche une règle article ou Bogof (même logique que
+// calculerParticipationArticlesCommandeKool front, comptage seulement).
+export function aggIngestKoolDetails(ctx, headers, rows, matched) {
+  const { norm } = aggHeaderIdx(headers);
+  const idx = (names, dflt) => { for (const n of names) { const i = norm.indexOf(n); if (i !== -1) return i; } return dflt; };
+  const iOid = idx(['order_id', 'order id', 'n commande'], 0);
+  const iResto = idx(['restaurant'], 2);
+  const iCat = idx(['category', 'categorie'], 3);
+  const iArt = idx(['article'], 4);
+  const iQty = idx(['quantity', 'quantite'], 5);
+  const iUnit = idx(['unit price'], 6);
+  const iDisc = idx(['discount price'], 7);
+  const iOrig = idx(['original price'], 8);
+  const rulesByResto = new Map();
+  for (const rl of ctx.kool.rules) {
+    if (aggEstTouteLaCarte(rl)) continue;
+    for (const k of [rl.restaurant, rl.restaurantNorm]) {
+      if (!rulesByResto.has(k)) rulesByResto.set(k, []);
+      rulesByResto.get(k).push(rl);
+    }
+  }
+  const bogofByResto = new Map();
+  for (const rb of ctx.kool.bogof) {
+    const k = rb.restaurant.trim().toLowerCase();
+    if (!bogofByResto.has(k)) bogofByResto.set(k, []);
+    bogofByResto.get(k).push(rb);
+  }
+  for (const row of rows || []) {
+    if (!row) continue;
+    const oid = String(row[iOid] ?? '').trim().toLowerCase();
+    if (!oid || matched.has(oid)) continue;
+    const resto = aggAlias(row[iResto]);
+    const restoLow = resto.toLowerCase();
+    const catNorm = aggNorm(row[iCat]);
+    const artNorm = aggNormSpace(row[iArt]);
+    if (!artNorm) continue;
+    const qty = aggNum(row[iQty]) || 1;
+    const orig = aggNum(row[iOrig]); const unit = aggNum(row[iUnit]); const disc = aggNum(row[iDisc]);
+    if ((orig > 0 ? orig : unit) * qty <= 0) continue;
+    let ok = false;
+    if ((catNorm.includes('buy 1 get 1') || catNorm.includes('bogof'))) {
+      ok = (bogofByResto.get(restoLow) || []).some((rb) => aggArticleCorrespond(artNorm, rb.articleNorm));
+    }
+    if (!ok) {
+      const articleRules = rulesByResto.get(restoLow) || rulesByResto.get(aggNorm(resto)) || [];
+      const isDiscounted = (disc > 0 && disc < (orig || unit)) || catNorm.includes('super promo');
+      for (const rl of articleRules) {
+        const det = aggNormSpace(rl.details || ''); const tag = aggNormSpace(rl.tag || '');
+        let applied = artNorm === det || artNorm === tag
+          || (aggNormSpace(catNorm) === 'super promo' && (['super promo', 'pack'].includes(det) || ['super promo', 'pack'].includes(tag)));
+        if (!applied && (det.includes('pack') || det.includes('bogof') || tag.includes('pack') || tag.includes('bogof'))) {
+          applied = aggArticleCorrespond(artNorm, det) || aggArticleCorrespond(artNorm, tag);
+        }
+        if (applied && (isDiscounted || rl.details)) { ok = true; break; }
+      }
+    }
+    if (ok) matched.add(oid);
+  }
+  return matched;
+}
+function aggDayBucket(daily, brand, iso) {
+  if (!daily[brand]) daily[brand] = {};
+  const key = iso || 'unknown';
+  if (!daily[brand][key]) {
+    daily[brand][key] = {
+      received: 0, delivered: 0, foodReceived: 0, foodDelivered: 0,
+      marketReceived: 0, marketDelivered: 0, gmvDelivered: 0,
+      caDelivered: 0, caReceived: 0, offres: 0, offresRestos: [],
+    };
+  }
+  return daily[brand][key];
+}
+const round2 = (n) => Number(n.toFixed(2));
+// Accumule une tranche data-oct/data-nov/data-kool dans les agrégats
+// journaliers. matchedKool : Set d'order ids Kool matchés article/Bogof.
+export function aggIngestData(daily, ctx, brand, headers, rows, matchedKool) {
+  const { first, last } = aggHeaderIdx(headers);
+  const isKool = brand === 'kool';
+  // Kool : colonnes fixes du normaliseur front en repli (A,D,E,G,J,L).
+  const iStatus = first('status');
+  const iAnn = first('annulee?') !== -1 ? first('annulee?') : (isKool ? 0 : -1);
+  const iDay = first('order day') !== -1 ? first('order day') : (isKool ? 3 : first('date'));
+  const iTime = first('order time');
+  const iOid = first('order id') !== -1 ? first('order id') : (isKool ? 4 : -1);
+  const iResto = first('restaurant name') !== -1 ? first('restaurant name') : (isKool ? 6 : -1);
+  const iServices = first('services');
+  const iItem = first('item total');
+  const iJ = first('montant hors frais de livraison') !== -1 ? first('montant hors frais de livraison')
+    : (first('montant hors frais') !== -1 ? first('montant hors frais') : (isKool ? 9 : -1));
+  const iL = first('remise') !== -1 ? first('remise') : (isKool ? 11 : -1);
+  const iTotalFood = first('total food');
+  const iCouponAdmin = last('coupon admin');
+  const iCouponResto = last('coupon restaurant');
+  const iCouponDisc = last('coupon discount');
+  const iDiscAmt = last('discount amount');
+  const iProvider = last('discount type provider');
+  const iDiscType = last('discount type');
+  const iFoodCat = first('food category');
+  const iAmountRest = first('amount to restaurant');
+  const iCaPre = first('ca');
+  const iCaRestoPre = first("chiffre d'affaire restaurant");
+  const commissions = (ctx[brand] && ctx[brand].commissions) || {};
+  const koolRulesByResto = new Map();
+  if (isKool) {
+    for (const rl of ctx.kool.rules) {
+      for (const k of [rl.restaurant, rl.restaurantNorm]) {
+        if (!koolRulesByResto.has(k)) koolRulesByResto.set(k, []);
+        koolRulesByResto.get(k).push(rl);
+      }
+    }
+  }
+  for (const row of rows || []) {
+    if (!row || row.every((c) => c === null || c === undefined || String(c).trim() === '')) continue;
+    const oid = iOid !== -1 ? String(row[iOid] ?? '').trim() : '';
+    if (iOid !== -1) {
+      if (isKool ? (!oid || /\s/.test(oid)) : !/^yaf/i.test(oid)) continue;
+    }
+    const restoRaw = iResto !== -1 ? aggAlias(row[iResto]) : '';
+    const restoLow = restoRaw.toLowerCase();
+    const services = iServices !== -1 ? String(row[iServices] ?? '').trim().toLowerCase() : '';
+    const isMarket = !isKool && (services.includes('market') || restoLow.includes('market'));
+    const calIso = iDay !== -1 ? aggParseIsoDate(row[iDay]) : '';
+    const timeVal = iTime !== -1 ? row[iTime] : row[iDay];
+    const iso = aggOperationalIso(calIso, timeVal);
+    const delivered = iStatus !== -1
+      ? aggNorm(row[iStatus]).includes('delivered')
+      : aggNorm(row[iAnn]) !== 'oui';
+    const bucket = aggDayBucket(daily, brand, iso);
+    bucket.received++;
+    if (isMarket) bucket.marketReceived++; else bucket.foodReceived++;
+    // CA par commande (même logique que le moteur front).
+    let ca = 0;
+    if (isKool) {
+      const brut = aggNum(row[iJ]) + aggNum(row[iL]);
+      const rate = commissions[restoLow] ?? commissions[aggNormSpace(restoRaw)];
+      ca = rate ? round2((rate * brut) / 100) : 0;
+      if (delivered) bucket.gmvDelivered = round2(bucket.gmvDelivered + brut);
+    } else {
+      const totalFood = iTotalFood !== -1 ? aggNum(row[iTotalFood]) : 0;
+      const effCoupon = Math.max(
+        (iCouponAdmin !== -1 ? aggNum(row[iCouponAdmin]) : 0) + (iCouponResto !== -1 ? aggNum(row[iCouponResto]) : 0),
+        iCouponDisc !== -1 ? aggNum(row[iCouponDisc]) : 0);
+      const provider = iProvider !== -1 ? String(row[iProvider] ?? '').trim().toLowerCase() : '';
+      const caResto = (iCaRestoPre !== -1 && row[iCaRestoPre] !== '' && row[iCaRestoPre] != null)
+        ? aggNum(row[iCaRestoPre])
+        : totalFood + effCoupon + ((provider === 'admin' || provider === 'yassir') && iDiscAmt !== -1 ? aggNum(row[iDiscAmt]) : 0);
+      if (iCaPre !== -1 && row[iCaPre] !== '' && row[iCaPre] != null) ca = round2(aggNum(row[iCaPre]));
+      else if (commissions[restoLow] !== undefined) ca = round2((commissions[restoLow] * caResto) / 100);
+      else if (commissions[aggNormSpace(restoRaw)] !== undefined) ca = round2((commissions[aggNormSpace(restoRaw)] * caResto) / 100);
+      else if (isMarket) ca = round2((5 * caResto) / 100);
+      else ca = round2(caResto - (iAmountRest !== -1 ? aggNum(row[iAmountRest]) : 0));
+      if (delivered && iItem !== -1) bucket.gmvDelivered = round2(bucket.gmvDelivered + aggNum(row[iItem]));
+    }
+    bucket.caReceived = round2(bucket.caReceived + ca);
+    if (!delivered) continue;
+    bucket.delivered++;
+    if (isMarket) bucket.marketDelivered++; else bucket.foodDelivered++;
+    bucket.caDelivered = round2(bucket.caDelivered + ca);
+    // Offres livrées (même comptage que calculerOffresDepuisDataExp).
+    if (isMarket || !restoRaw) continue;
+    let isOffre = false;
+    if (isKool) {
+      const cand = koolRulesByResto.get(restoLow) || koolRulesByResto.get(aggNorm(restoRaw)) || [];
+      const orderIso = calIso;
+      isOffre = cand.some((rl) => aggEstTouteLaCarte(rl)
+        && !(orderIso && rl.startDate && orderIso < rl.startDate)
+        && !(orderIso && rl.endDate && orderIso > rl.endDate))
+        || (matchedKool && matchedKool.has(oid.toLowerCase()));
+    } else {
+      const foodCat = iFoodCat !== -1 ? String(row[iFoodCat] ?? '') : '';
+      const discType = iDiscType !== -1 ? String(row[iDiscType] ?? '') : '';
+      const provider = iProvider !== -1 ? String(row[iProvider] ?? '') : '';
+      isOffre = /super\s*promo/i.test(foodCat)
+        || (/(percentage|pourcentage)/i.test(discType) && /(restaurant|admin)/i.test(provider));
+    }
+    if (isOffre) {
+      bucket.offres++;
+      const h = hashSnapshotChunk(restoLow).slice(0, 8);
+      if (!bucket.offresRestos.includes(h)) bucket.offresRestos.push(h);
+    }
+  }
+  return daily;
+}
+export function aggTotalsFromDaily(daily) {
+  const out = {};
+  for (const brand of Object.keys(daily || {})) {
+    const t = { received: 0, delivered: 0, gmvDelivered: 0 };
+    for (const day of Object.values(daily[brand])) {
+      t.received += day.received || 0;
+      t.delivered += day.delivered || 0;
+      t.gmvDelivered = round2(t.gmvDelivered + (day.gmvDelivered || 0));
+    }
+    out[brand] = t;
+  }
+  return out;
+}
+
 
 export class SyncCoordinator {
   constructor(state, env) { this.state = state; this.env = env; }
@@ -145,8 +506,9 @@ export class SyncCoordinator {
         version, startedAt: new Date().toISOString(), trigger, planIdx: 0,
         tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, skippedTabs: [], chunks: 0, tabsMeta: {},
         sliceMeta: {}, reusedChunks: 0, kvWrites: 0,
-        retries: 0, lastError: null, step: null,
+        retries: 0, lastError: null, step: null, aggCtx: emptyAggCtx(), globalAggDaily: {},
       };
+      await this.state.storage.delete('aggMatchedKool');
       await this.state.storage.put('building', b);
       if (trigger === 'cron') {
         await this.state.storage.put('lastCron', {
@@ -259,27 +621,33 @@ export class SyncCoordinator {
           b.chunks++;
           const k = `${brand}:${source}`;
           b.counts[k] = (b.counts[k] || 0) + res.rows.length;
-          // Agrégats globaux marque (vue Global AM : données filtrées
-          // portefeuille, mais KPI globaux affichés comme avant).
-          if (['data-oct', 'data-nov', 'data-kool'].includes(source)) {
-            b.globalAgg = b.globalAgg || {};
-            const agg = b.globalAgg[brand] || (b.globalAgg[brand] = { received: 0, delivered: 0, gmvDelivered: 0 });
-            const norm = (h) => String(h || '').trim().toLowerCase();
-            const hi = {};
-            (res.headers || []).forEach((h, i) => { hi[norm(h)] = i; });
-            const iStatus = hi['status']; const iAnn = hi['annulée?'];
-            const iItem = hi['item total']; const iJ = hi['montant hors frais de livraison']; const iL = hi['remise'];
-            const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
-            for (const row of res.rows) {
-              agg.received++;
-              const delivered = iStatus !== undefined
-                ? norm(row[iStatus]) === 'delivered'
-                : norm(row[iAnn]) !== 'oui';
-              if (delivered) {
-                agg.delivered++;
-                agg.gmvDelivered += iItem !== undefined ? num(row[iItem]) : num(row[iJ]) + num(row[iL]);
-              }
+          // Agrégats globaux quotidiens (vue Global AM par période) :
+          // contexte commissions/règles d'abord (petites feuilles en tête
+          // du plan), détails Kool avant data-kool (commandes matchées
+          // article/Bogof), puis accumulation par jour opérationnel.
+          b.aggCtx = b.aggCtx || emptyAggCtx();
+          b.globalAggDaily = b.globalAggDaily || {};
+          if (['commissions', 'offres', 'bogof'].includes(source)) {
+            aggIngestContext(b.aggCtx, brand, source, res.headers, res.rows);
+          } else if (source === 'details-kool') {
+            if (!this._aggMatched || this._aggMatchedVersion !== b.version) {
+              const saved = await this.state.storage.get('aggMatchedKool');
+              this._aggMatched = new Set(saved && saved.version === b.version ? saved.ids : []);
+              this._aggMatchedVersion = b.version;
             }
+            aggIngestKoolDetails(b.aggCtx, res.headers, res.rows, this._aggMatched);
+            await this.state.storage.put('aggMatchedKool', { version: b.version, ids: [...this._aggMatched] });
+          } else if (['data-oct', 'data-nov', 'data-kool'].includes(source)) {
+            let matched = null;
+            if (source === 'data-kool') {
+              if (!this._aggMatched || this._aggMatchedVersion !== b.version) {
+                const saved = await this.state.storage.get('aggMatchedKool');
+                this._aggMatched = new Set(saved && saved.version === b.version ? saved.ids : []);
+                this._aggMatchedVersion = b.version;
+              }
+              matched = this._aggMatched;
+            }
+            aggIngestData(b.globalAggDaily, b.aggCtx, brand, res.headers, res.rows, matched);
           }
           if (res.done) {
             b.tabIdx++; b.slice = 0;
@@ -326,7 +694,7 @@ export class SyncCoordinator {
   async finish(b) {
     const manifest = {
       version: b.version, startedAt: b.startedAt, finishedAt: new Date().toISOString(),
-      counts: b.counts, globalAgg: b.globalAgg || {}, failedTabs: b.failedTabs, skippedTabs: b.skippedTabs || [],
+      counts: b.counts, globalAgg: aggTotalsFromDaily(b.globalAggDaily || {}), globalAggDaily: b.globalAggDaily || {}, failedTabs: b.failedTabs, skippedTabs: b.skippedTabs || [],
       chunks: b.chunks, tabsMeta: b.tabsMeta, sliceMeta: b.sliceMeta || {},
       reusedChunks: b.reusedChunks || 0, kvWrites: (b.kvWrites || 0) + 1,
       trigger: b.trigger || 'manual',

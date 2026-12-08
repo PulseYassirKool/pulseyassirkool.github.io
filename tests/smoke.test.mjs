@@ -5831,3 +5831,44 @@ test('snapshot parallèle : 24 tranches en lots de 12, ordre préservé, < séqu
   assert.ok(elapsed < 600, 'trop lent (séquentiel = 1200 ms) : ' + elapsed + ' ms');
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
+
+// Bug live 2026-12-08 : vue Global AM, période 01–03/12 affichait le
+// total Tout (103 646) et CA/offres du portefeuille. Les agrégats
+// quotidiens serveur doivent suivre la période ; l'onglet portefeuille
+// reste inchangé.
+test('Global AM par période : agrégats quotidiens, portefeuille inchangé', async () => {
+  store.set('snapshot:mode', 'all');
+  const w = boot();
+  await login(w, 'omar.beldi', 'Omar-Test-12345');
+  const day = (received, delivered, ca, offres) => ({
+    received, delivered, foodReceived: received, foodDelivered: delivered,
+    marketReceived: 0, marketDelivered: 0, gmvDelivered: received * 10,
+    caDelivered: ca, caReceived: ca, offres, offresRestos: ['aaaa1111', 'bbbb2222'],
+  });
+  w.yassirSnapshotGlobalAggDaily = {
+    yassir: {
+      '2026-12-01': day(100, 80, 500, 10),
+      '2026-12-02': day(200, 150, 700, 20),
+      '2026-12-05': day(1000, 900, 9000, 90),
+    },
+  };
+  w.document.getElementById('filterDateStart').value = '2026-12-01';
+  w.document.getElementById('filterDateEnd').value = '2026-12-03';
+  w.yassirOnDateRangeChange();
+  w.yassirSelectAmFilter('Omar Beldi');
+  const portfolioTotal = w.document.getElementById('kpiTotalOrders').textContent;
+  w.yassirSelectAmFilter('ALL');
+  // Période 01–03/12 : 100 + 200 = 300, pas le total Tout (1300).
+  assert.equal(w.document.getElementById('kpiTotalOrders').textContent.replace(/\s/g, ''), '300',
+    'Global période != somme quotidienne : ' + w.document.getElementById('kpiTotalOrders').textContent);
+  assert.ok(w.document.getElementById('kpiTotalCa').textContent.replace(/\s/g, '').includes('1200'),
+    'CA Global période != 500+700 : ' + w.document.getElementById('kpiTotalCa').textContent);
+  assert.equal(w.document.getElementById('kpiOffresTotal').textContent.replace(/\s/g, ''), '30',
+    'Offres Global période != 10+20');
+  // Retour portefeuille : inchangé (lignes filtrées, pas les agrégats).
+  w.yassirSelectAmFilter('Omar Beldi');
+  assert.equal(w.document.getElementById('kpiTotalOrders').textContent, portfolioTotal,
+    'onglet portefeuille modifié par les agrégats Global');
+  store.set('snapshot:mode', 'off');
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});

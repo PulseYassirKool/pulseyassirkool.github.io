@@ -225,7 +225,7 @@
         if (!_snapshotModePromise) {
           _snapshotModePromise = PulseAuth.call('GET', '/api/snapshot/status')
             .then(function (d) {
-              try { window.yassirSnapshotGlobalAgg = (d && d.globalAgg) || {}; } catch (e) {}
+              try { window.yassirSnapshotGlobalAgg = (d && d.globalAgg) || {}; window.yassirSnapshotGlobalAggDaily = (d && d.globalAggDaily) || {}; } catch (e) {}
               var mode = d && d.snapshotMode;
               var eligible = mode === 'all' || (mode === 'proprio' && typeof isOwnerAdmin === 'function' && isOwnerAdmin());
               return eligible && d.activeVersion ? '/api/snapshot/' : '/api/sheets/';

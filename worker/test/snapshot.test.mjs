@@ -178,7 +178,7 @@ test('alarme : onglet en-têtes invalides ignoré, données valides activées', 
   doStore.set('manifest', { version: 'v-prev', counts: { 'kool:details-kool': 2 }, tabsMeta: {}, skippedTabs: [] });
   doStore.set('building', {
     version: 'v-skip', startedAt: new Date().toISOString(),
-    planIdx: SNAPSHOT_PLAN.length - 1, // kool:details-kool
+    planIdx: SNAPSHOT_PLAN.findIndex((x) => x.brand === 'kool' && x.source === 'details-kool'),
     tabs: null, tabIdx: 0, slice: 0, counts: {}, failedTabs: 0, skippedTabs: [],
     chunks: 0, tabsMeta: {}, retries: 0, lastError: null, step: null,
   });
@@ -209,6 +209,7 @@ test('alarme : onglet en-têtes invalides ignoré, données valides activées', 
   assert.equal(doStore.get('building').failedTabs, 0, 'onglet invalide compté en échec');
   assert.deepEqual(doStore.get('building').skippedTabs, ['kool:details-kool:30-06 dec']);
   await coordinator.alarm(); // onglet valide -> chunk
+  doStore.get('building').planIdx = SNAPSHOT_PLAN.length; // sauter data-kool (après détails)
   await coordinator.alarm(); // finish -> bascule
   coordinator.fetchImpl = null;
   assert.equal(doStore.get('building'), undefined);
@@ -240,7 +241,7 @@ test('incrémental : chunk inchangé réutilisé, lecture via ancienne version',
   doStore.delete('kvWriteDay');
   doStore.set('building', {
     version: 'v-incr', startedAt: new Date().toISOString(), trigger: 'cron',
-    planIdx: SNAPSHOT_PLAN.length - 1, tabs: ['Feuille 1'], tabIdx: 0, slice: 0,
+    planIdx: SNAPSHOT_PLAN.findIndex((x) => x.brand === 'kool' && x.source === 'details-kool'), tabs: ['Feuille 1'], tabIdx: 0, slice: 0,
     counts: {}, failedTabs: 0, skippedTabs: [], chunks: 0,
     tabsMeta: { 'kool:details-kool': ['Feuille 1'] }, sliceMeta: {}, reusedChunks: 0, kvWrites: 0,
     retries: 0, lastError: null, step: null,
@@ -258,6 +259,7 @@ test('incrémental : chunk inchangé réutilisé, lecture via ancienne version',
   assert.equal(doStore.get('building').reusedChunks, 1, 'chunk non réutilisé');
   assert.equal(doStore.get('building').kvWrites, 0, 'écriture KV malgré réutilisation');
   assert.ok(!kvStore.has(snapshotChunkKey('v-incr', 'kool', 'details-kool', 'Feuille 1', 0)), 'chunk réécrit');
+  doStore.get('building').planIdx = SNAPSHOT_PLAN.length; // sauter data-kool (après détails)
   await coordinator.alarm(); // finish -> bascule
   coordinator.fetchImpl = null;
   assert.equal(doStore.get('activeVersion'), 'v-incr');
@@ -317,4 +319,66 @@ test('cron horaire : démarrage, skip building, skip budget, lastCron', async ()
   const st = await call('GET', '/api/snapshot/status', null, ownerToken);
   assert.equal(st.json.lastCron.result, 'skipped-budget');
   doStore.delete('kvWriteDay');
+});
+
+// Agrégats globaux quotidiens : période Global AM (bug 2026-12-08,
+// période 01–03/12 affichait le total Tout, CA/offres portefeuille).
+test('globalAggDaily : Yassir + Kool par jour opérationnel, CA/offres/food/market', async () => {
+  const { emptyAggCtx, aggIngestContext, aggIngestKoolDetails, aggIngestData, aggTotalsFromDaily } =
+    await import('../src/snapshot.js');
+  const ctx = emptyAggCtx();
+  aggIngestContext(ctx, 'yassir', 'commissions', ['Restaurant', 'Commission', 'APP'],
+    [['Resto A', '0,20', 'Yassir'], ['Resto K', '0,25', 'Kool']]);
+  aggIngestContext(ctx, 'kool', 'commissions', ['Restaurant', 'Commission', 'APP'],
+    [['Resto A', '0,20', 'Yassir'], ['Resto K', '0,25', 'Kool']]);
+  aggIngestContext(ctx, 'kool', 'offres',
+    ['Area', 'Restaurant', 'Responsable AM', 'C%', 'Tag', 'Participation de C %', "Détails de l'offre", 'Start Date', 'End Date', 'APP'],
+    [['Tunis', 'Resto K', 'Omar', '0,20', 'Discount', '0,10', '20% toute la carte', '2026-12-01', '2026-12-31', 'Kool']]);
+  const daily = {};
+  const yHeaders = ['order day', 'order time', 'order id', 'restaurant name', 'services', 'status',
+    'item total', 'Total Food', 'coupon admin', 'coupon restaurant', 'coupon discount',
+    'Discount Amount', 'Discount Type', 'Discount Type Provider', 'Food Category', 'amount to restaurant'];
+  aggIngestData(daily, ctx, 'yassir', yHeaders, [
+    // 01/12 00:30 -> jour opérationnel 30/11, offre Percentage restaurant, CA 20% x 100
+    ['2026-12-01', '00:30', 'YAF-1', 'Resto A', 'Food', 'Delivered', 100, 80, 0, 0, 0, 20, 'Percentage', 'restaurant', '', 64],
+    // 02/12 Market livrée, CA 5% x 200, pas d'offre
+    ['2026-12-02', '12:00', 'YAF-2', 'MG Market X', 'Market', 'Delivered', 200, 200, 0, 0, 0, 0, '', '', '', 190],
+    // 02/12 annulée : reçue seulement, CA reçues compté
+    ['2026-12-02', '13:00', 'YAF-3', 'Resto A', 'Food', 'Cancelled', 50, 50, 0, 0, 0, 0, '', '', '', 40],
+    // 05/12 hors période 01-03/12
+    ['2026-12-05', '12:00', 'YAF-4', 'Resto A', 'Food', 'Delivered', 100, 100, 0, 0, 0, 0, '', '', 'Super Promo', 80],
+  ], null);
+  assert.equal(daily.yassir['2026-11-30'].received, 1);
+  assert.equal(daily.yassir['2026-11-30'].offres, 1);
+  assert.equal(daily.yassir['2026-11-30'].caDelivered, 16); // 20% x (80+0)
+  assert.equal(daily.yassir['2026-12-02'].marketDelivered, 1);
+  assert.equal(daily.yassir['2026-12-02'].received, 2);
+  assert.equal(daily.yassir['2026-12-02'].caDelivered, 10); // Market 5%
+  const period = ['2026-12-01', '2026-12-02', '2026-12-03']
+    .reduce((a, d) => a + (daily.yassir[d] ? daily.yassir[d].received : 0), 0);
+  assert.equal(period, 2, 'période 01-03/12 != total Tout');
+  assert.equal(aggTotalsFromDaily(daily).yassir.received, 4);
+
+  // Kool : détails matchés Bogof + règle toute la carte, CA = taux x (J+L)
+  aggIngestContext(ctx, 'kool', 'bogof',
+    ['Area', 'Restaurant', 'Responsable AM', 'C%', 'C% Globale', 'Article', 'Prix article', '2ème Article', 'Participation 2ème article'],
+    [['Tunis', 'Resto B', 'Omar', '20', '', 'Pizza', '20', '20', '5']]);
+  const matched = new Set();
+  aggIngestKoolDetails(ctx,
+    ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price', 'Discount Price', 'Original Price', 'Type'],
+    [['K-2', '2026-12-02', 'Resto B', 'Buy 1 Get 1 Free', 'Pizza', 1, 0, 0, 20, '']],
+    matched);
+  assert.ok(matched.has('k-2'), 'commande Bogof non matchée');
+  const kHeaders = ['Annulée?', 'Lost Order', 'Raison', 'date', 'N commande', 'ID Client', 'Restaurant',
+    'Exclusivity', 'Livreur', 'Montant Hors Frais De Livraison', 'Frais Livraison', 'Remise'];
+  aggIngestData(daily, ctx, 'kool', kHeaders, [
+    ['Non', '', '', '2026-12-02 12:00:00', 'K-1', 'c1', 'Resto K', '', '', 80, 5, 20], // toute la carte, CA 25% x 100
+    ['Non', '', '', '2026-12-02 13:00:00', 'K-2', 'c2', 'Resto B', '', '', 20, 5, 0], // Bogof, sans taux CA 0
+    ['Oui', '', '', '2026-12-02 14:00:00', 'K-3', 'c3', 'Resto K', '', '', 40, 5, 0], // annulée
+  ], matched);
+  assert.equal(daily.kool['2026-12-02'].received, 3);
+  assert.equal(daily.kool['2026-12-02'].delivered, 2);
+  assert.equal(daily.kool['2026-12-02'].offres, 2);
+  assert.equal(daily.kool['2026-12-02'].caDelivered, 25);
+  assert.equal(daily.kool['2026-12-02'].gmvDelivered, 120); // (80+20)+(20+0)
 });

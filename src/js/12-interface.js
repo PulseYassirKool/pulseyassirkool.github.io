@@ -205,17 +205,48 @@
 
         var globalStats = calculerStatsPourAm('ALL');
         // AM + snapshot : lignes filtrées portefeuille, mais vue Global =
-        // agrégats marque du manifeste serveur (reçues/livrées/GMV).
+        // agrégats marque du manifeste serveur. Agrégats QUOTIDIENS : la
+        // période sélectionnée s'applique (bug 2026-12-08 : période
+        // 01–03/12 affichait le total Tout 103 646, CA/offres portefeuille).
+        // Sans agrégats quotidiens (ancien manifeste), repli totaux Tout
+        // uniquement si aucune période n'est sélectionnée.
         try {
-          var _agg = window.yassirSnapshotGlobalAgg
-            && window.yassirSnapshotGlobalAgg[(typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'kool' : 'yassir'];
-          if (_agg && _agg.received > globalStats.totalRecues
-              && typeof isOwnerAdmin === 'function' && !isOwnerAdmin()) {
-            globalStats = Object.assign({}, globalStats, {
-              totalRecues: _agg.received, totalLivrees: _agg.delivered,
-              foodRecues: _agg.received, foodLivrees: _agg.delivered,
-              gmvLivrees: _agg.gmvDelivered || globalStats.gmvLivrees
-            });
+          var _brandAgg = (typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'kool' : 'yassir';
+          var _isAmView = typeof isOwnerAdmin === 'function' && !isOwnerAdmin();
+          var _polySel = (typeof getEffectivePolygonFilter === 'function') ? getEffectivePolygonFilter() : null;
+          if (_isAmView && _polySel === null) {
+            var _daily = window.yassirSnapshotGlobalAggDaily && window.yassirSnapshotGlobalAggDaily[_brandAgg];
+            if (_daily && Object.keys(_daily).length > 0) {
+              var _sum = { received: 0, delivered: 0, foodReceived: 0, foodDelivered: 0, marketReceived: 0, marketDelivered: 0, gmvDelivered: 0, caDelivered: 0, caReceived: 0, offres: 0 };
+              var _restos = {};
+              Object.keys(_daily).forEach(function (day) {
+                if (day === 'unknown') {
+                  if (state.dateStart || state.dateEnd) return;
+                } else {
+                  if (state.dateStart && day < state.dateStart) return;
+                  if (state.dateEnd && day > state.dateEnd) return;
+                }
+                var d = _daily[day] || {};
+                Object.keys(_sum).forEach(function (k) { _sum[k] += Number(d[k] || 0); });
+                (d.offresRestos || []).forEach(function (h) { _restos[h] = true; });
+              });
+              globalStats = Object.assign({}, globalStats, {
+                totalRecues: _sum.received, totalLivrees: _sum.delivered,
+                foodRecues: _sum.foodReceived, foodLivrees: _sum.foodDelivered,
+                marketRecues: _sum.marketReceived, marketLivrees: _sum.marketDelivered,
+                gmvLivrees: _sum.gmvDelivered, caLivrees: _sum.caDelivered, caRecues: _sum.caReceived,
+                totalOffres: _sum.offres, restosOffreCount: Object.keys(_restos).length
+              });
+            } else if (!state.dateStart && !state.dateEnd) {
+              var _agg = window.yassirSnapshotGlobalAgg && window.yassirSnapshotGlobalAgg[_brandAgg];
+              if (_agg && _agg.received > globalStats.totalRecues) {
+                globalStats = Object.assign({}, globalStats, {
+                  totalRecues: _agg.received, totalLivrees: _agg.delivered,
+                  foodRecues: _agg.received, foodLivrees: _agg.delivered,
+                  gmvLivrees: _agg.gmvDelivered || globalStats.gmvLivrees
+                });
+              }
+            }
           }
         } catch (e) {}
         var activeFilter = getEffectiveAmFilter();
