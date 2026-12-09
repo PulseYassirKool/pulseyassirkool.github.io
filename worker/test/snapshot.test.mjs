@@ -363,7 +363,7 @@ test('globalAggDaily : Yassir + Kool par jour opérationnel, CA/offres/food/mark
   aggIngestContext(ctx, 'kool', 'bogof',
     ['Area', 'Restaurant', 'Responsable AM', 'C%', 'C% Globale', 'Article', 'Prix article', '2ème Article', 'Participation 2ème article'],
     [['Tunis', 'Resto B', 'Omar', '20', '', 'Pizza', '20', '20', '5']]);
-  const matched = new Set();
+  const matched = new Map();
   aggIngestKoolDetails(ctx,
     ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price', 'Discount Price', 'Original Price', 'Type'],
     [['K-2', '2026-12-02', 'Resto B', 'Buy 1 Get 1 Free', 'Pizza', 1, 0, 0, 20, '']],
@@ -381,4 +381,53 @@ test('globalAggDaily : Yassir + Kool par jour opérationnel, CA/offres/food/mark
   assert.equal(daily.kool['2026-12-02'].offres, 2);
   assert.equal(daily.kool['2026-12-02'].caDelivered, 25);
   assert.equal(daily.kool['2026-12-02'].gmvDelivered, 120); // (80+20)+(20+0)
+});
+
+// Régressions écarts live 09/12 (période 01-03/12 vs proprio Global) :
+// doublons inter-onglets, fenêtre active, matching Kool par restaurant
+// de commande.
+test('globalAggDaily régressions : doublon dernière ligne gagne, fenêtre active, Kool article resto commande', async () => {
+  const { emptyAggCtx, aggIngestContext, aggIngestKoolDetails, aggIngestData } =
+    await import('../src/snapshot.js');
+  const ctx = emptyAggCtx();
+  aggIngestContext(ctx, 'yassir', 'commissions', ['Restaurant', 'Commission', 'APP'],
+    [['Resto A', '0,20', 'Yassir']]);
+  const daily = {};
+  const yHeaders = ['order day', 'order time', 'order id', 'restaurant name', 'services', 'status',
+    'item total', 'item total', 'Total Food', 'coupon admin', 'coupon restaurant', 'coupon discount',
+    'Discount Amount', 'Discount Type', 'Discount Type Provider', 'Food Category', 'amount to restaurant'];
+  // Même commande dans deux onglets : la dernière ligne écrase (front).
+  aggIngestData(daily, ctx, 'yassir', yHeaders, [
+    ['2026-12-02', '12:00', 'YAF-DUP', 'Resto A', 'Food', 'Cancelled', 40, 50, 50, 0, 0, 0, 0, '', '', '', 40],
+    ['2026-09-15', '12:00', 'YAF-OLD', 'Resto A', 'Food', 'Delivered', 999, 999, 999, 0, 0, 0, 0, '', '', '', 0],
+  ], null);
+  aggIngestData(daily, ctx, 'yassir', yHeaders, [
+    ['2026-12-02', '12:05', 'YAF-DUP', 'Resto A', 'Food', 'Delivered', 40, 50.14, 50, 0, 0, 0, 0, '', '', '', 40],
+  ], null);
+  assert.equal(daily.yassir['2026-12-02'].received, 1, 'doublon compté double');
+  assert.equal(daily.yassir['2026-12-02'].delivered, 1);
+  assert.equal(daily.yassir['2026-12-02'].gmvDelivered, 50.14, 'GMV colonne item total brute');
+  assert.equal(daily.yassir['2026-09-15'], undefined, 'hors fenêtre active compté');
+
+  // Kool article : règle du restaurant de commande, ligne détail sous un
+  // nom de branche différent (ancien matching détail seul = perdu).
+  aggIngestContext(ctx, 'kool', 'offres',
+    ['Area', 'Restaurant', 'Responsable AM', 'C%', 'Tag', 'Participation de C %', "Détails de l'offre", 'Start Date', 'End Date', 'APP'],
+    [['Tunis', 'Resto Café', 'Omar', '0,20', 'Article', '0,10', 'Pizza Polo', '2026-12-01', '2026-12-03', 'Kool'],
+     ['Tunis', 'Resto Café', 'Omar', '0,20', 'Article', '0,10', 'Burger', '2026-11-01', '2026-11-30', 'Kool']]);
+  const matched = new Map();
+  aggIngestKoolDetails(ctx,
+    ['Order_id', 'date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit price', 'Discount Price', 'Original Price', 'Type'],
+    [['K-A', '2026-12-02', 'Resto Cafe - Branche', 'Food', 'Pizza Polo', 1, 10, 8, 10, ''],
+     ['K-B', '2026-12-02', 'Resto Cafe - Branche', 'Food', 'Burger', 1, 10, 8, 10, '']],
+    matched);
+  const kHeaders = ['Annulée?', 'Lost Order', 'Raison', 'date', 'N commande', 'ID Client', 'Restaurant',
+    'Exclusivity', 'Livreur', 'Montant Hors Frais De Livraison', 'Frais Livraison', 'Remise'];
+  aggIngestData(daily, ctx, 'kool', kHeaders, [
+    ['Non', '', '', '2026-12-02 12:00:00', 'K-A', 'c1', 'Resto Café', '', '', 8, 5, 2],
+    ['Non', '', '', '2026-12-02 13:00:00', 'K-B', 'c2', 'Resto Café', '', '', 8, 5, 2],
+  ], matched);
+  assert.equal(daily.kool['2026-12-02'].received, 2);
+  assert.equal(daily.kool['2026-12-02'].offres, 1, 'article resto commande perdu ou règle expirée comptée');
+  assert.equal(daily.kool['2026-12-02'].offresRestos.length, 1);
 });
