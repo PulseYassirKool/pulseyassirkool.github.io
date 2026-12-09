@@ -65,6 +65,70 @@ export function snapshotChunkKey(version, brand, source, tab, slice) {
 }
 export function snapshotManifestKey(version) { return `snap:${version}:manifest`; }
 
+// Limite valeur Durable Object SQLite = 2 Mo : SQLITE_TOOBIG constaté en
+// live 2026-12-09 à kool:details-kool:Feuille 2:14, quand les candidats
+// offre Kool (~35 000 commandes) étaient persistés en UNE valeur
+// aggMatchedKool. On persiste désormais en DELTA chunké : seules les
+// commandes modifiées par la tranche, en valeurs ≤ 512 Ko, meta petite.
+export const DO_STORAGE_VALUE_MAX_BYTES = 512 * 1024;
+export function chunkAggMatchedEntries(entries, maxBytes = DO_STORAGE_VALUE_MAX_BYTES) {
+  const chunks = []; let cur = []; let size = 2;
+  for (const e of entries || []) {
+    const s = JSON.stringify(e).length + 1;
+    if (cur.length && size + s > maxBytes) { chunks.push(cur); cur = []; size = 2; }
+    cur.push(e); size += s;
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+export async function saveAggMatchedDelta(storage, version, matched) {
+  const dirty = matched && matched._dirty ? [...matched._dirty] : [];
+  if (!dirty.length) return 0;
+  const entries = dirty.filter((oid) => matched.has(oid)).map((oid) => [oid, matched.get(oid)]);
+  const meta = await storage.get('aggMatchedKool');
+  const chunks = meta && meta.version === version && Array.isArray(meta.chunks) ? [...meta.chunks] : [];
+  let seq = meta && meta.version === version ? (meta.nextSeq || chunks.length) : 0;
+  for (const part of chunkAggMatchedEntries(entries)) {
+    const key = `aggMatchedKool:${version}:${seq++}`;
+    await storage.put(key, part);
+    chunks.push(key);
+  }
+  await storage.put('aggMatchedKool', { version, chunks, nextSeq: seq });
+  matched._dirty.clear();
+  return entries.length;
+}
+export async function loadAggMatched(storage, version) {
+  const meta = await storage.get('aggMatchedKool');
+  const matched = new Map();
+  if (!meta || meta.version !== version) return matched;
+  if (Array.isArray(meta.entries)) { // ancien format (pré-chunk)
+    for (const [oid, cands] of meta.entries) matched.set(oid, cands);
+    return matched;
+  }
+  for (const key of meta.chunks || []) {
+    const part = await storage.get(key);
+    if (Array.isArray(part)) for (const [oid, cands] of part) matched.set(oid, cands);
+  }
+  return matched;
+}
+export async function deleteAggMatched(storage) {
+  const meta = await storage.get('aggMatchedKool');
+  if (meta && Array.isArray(meta.chunks)) {
+    for (const key of meta.chunks) await storage.delete(key);
+  }
+  await storage.delete('aggMatchedKool');
+}
+// lastFailed : résumé seul, jamais l'état complet (aggCtx, agrégats,
+// sliceMeta) — même garde SQLITE_TOOBIG.
+export function snapshotFailureSummary(b, reason) {
+  return {
+    version: b && b.version, failedVersion: b && b.version,
+    failedAt: new Date().toISOString(), step: (b && b.step) || null,
+    counts: (b && b.counts) || {}, chunks: (b && b.chunks) || 0,
+    skippedTabs: (b && b.skippedTabs) || [], reason, lastError: reason,
+  };
+}
+
 export async function getSnapshotMode(env) {
   const m = await env.PULSE_KV.get('snapshot:mode');
   return ['off', 'proprio', 'all'].includes(m) ? m : 'off';
@@ -319,7 +383,11 @@ export function aggIngestKoolDetails(ctx, headers, rows, matched) {
     if (!matched.has(oid)) matched.set(oid, []);
     const arr = matched.get(oid);
     const key = `${cand.kind}|${cand.restoLow}|${cand.startDate}|${cand.endDate}`;
-    if (!arr.some((c) => `${c.kind}|${c.restoLow}|${c.startDate}|${c.endDate}` === key)) arr.push(cand);
+    if (!arr.some((c) => `${c.kind}|${c.restoLow}|${c.startDate}|${c.endDate}` === key)) {
+      arr.push(cand);
+      if (!matched._dirty) matched._dirty = new Set();
+      matched._dirty.add(oid);
+    }
   };
   for (const row of rows || []) {
     if (!row) continue;
@@ -624,7 +692,7 @@ export class SyncCoordinator {
         sliceMeta: {}, reusedChunks: 0, kvWrites: 0,
         retries: 0, lastError: null, step: null, aggCtx: emptyAggCtx(), globalAggDaily: {},
       };
-      await this.state.storage.delete('aggMatchedKool');
+      await deleteAggMatched(this.state.storage);
       this._aggMatched = null; this._aggMatchedVersion = null; this._aggOrderState = null; this._aggOrderVersion = null;
       await this.state.storage.put('building', b);
       if (trigger === 'cron') {
@@ -748,18 +816,16 @@ export class SyncCoordinator {
             aggIngestContext(b.aggCtx, brand, source, res.headers, res.rows);
           } else if (source === 'details-kool') {
             if (!this._aggMatched || this._aggMatchedVersion !== b.version) {
-              const saved = await this.state.storage.get('aggMatchedKool');
-              this._aggMatched = new Map(saved && saved.version === b.version ? (saved.entries || []) : []);
+              this._aggMatched = await loadAggMatched(this.state.storage, b.version);
               this._aggMatchedVersion = b.version;
             }
             aggIngestKoolDetails(b.aggCtx, res.headers, res.rows, this._aggMatched);
-            await this.state.storage.put('aggMatchedKool', { version: b.version, entries: [...this._aggMatched.entries()] });
+            await saveAggMatchedDelta(this.state.storage, b.version, this._aggMatched);
           } else if (['data-oct', 'data-nov', 'data-kool'].includes(source)) {
             let matched = null;
             if (source === 'data-kool') {
               if (!this._aggMatched || this._aggMatchedVersion !== b.version) {
-                const saved = await this.state.storage.get('aggMatchedKool');
-                this._aggMatched = new Map(saved && saved.version === b.version ? (saved.entries || []) : []);
+                this._aggMatched = await loadAggMatched(this.state.storage, b.version);
                 this._aggMatchedVersion = b.version;
               }
               matched = this._aggMatched;
@@ -783,10 +849,7 @@ export class SyncCoordinator {
       // avec lastFailed exposé dans le statut (jamais silencieux).
       if (e && e.kvBudget) {
         b.failedTabs++;
-        await this.state.storage.put('lastFailed', {
-          ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
-          reason: String(e.message || e), lastError: String(e.message || e),
-        });
+        await this.state.storage.put('lastFailed', snapshotFailureSummary(b, String(e.message || e)));
         await this.state.storage.delete('building');
         return;
       }
@@ -795,10 +858,7 @@ export class SyncCoordinator {
       b.lastErrorStatus = (e && e.status) || null;
       if (b.retries > SNAPSHOT_MAX_RETRIES) {
         b.failedTabs++;
-        await this.state.storage.put('lastFailed', {
-          ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
-          reason: b.lastError,
-        });
+        await this.state.storage.put('lastFailed', snapshotFailureSummary(b, b.lastError));
         await this.state.storage.delete('building');
         return;
       }
@@ -825,17 +885,11 @@ export class SyncCoordinator {
     const v = validateSnapshot(manifest, prevManifest);
     await this.state.storage.delete('building');
     if (!v.ok) {
-      await this.state.storage.put('lastFailed', {
-        ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
-        reason: v.reason, lastError: v.reason,
-      });
+      await this.state.storage.put('lastFailed', snapshotFailureSummary(b, v.reason));
       return;
     }
     try { await this.reserveKvWrite(true); } catch (e) {
-      await this.state.storage.put('lastFailed', {
-        ...b, failedVersion: b.version, failedAt: new Date().toISOString(),
-        reason: String((e && e.message) || e), lastError: String((e && e.message) || e),
-      });
+      await this.state.storage.put('lastFailed', snapshotFailureSummary(b, String((e && e.message) || e)));
       return;
     }
     await this.env.PULSE_KV.put(snapshotManifestKey(b.version), JSON.stringify(manifest));

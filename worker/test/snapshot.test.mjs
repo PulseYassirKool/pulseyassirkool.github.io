@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import workerDefault, { handle, hashPassword, scheduled } from '../src/index.js';
-import { SyncCoordinator, snapshotChunkKey, snapshotSliceMetaKey, hashSnapshotChunk, validateSnapshot, SNAPSHOT_MAX_RETRIES, SNAPSHOT_PLAN } from '../src/snapshot.js';
+import { SyncCoordinator, snapshotChunkKey, snapshotSliceMetaKey, hashSnapshotChunk, validateSnapshot, SNAPSHOT_MAX_RETRIES, SNAPSHOT_PLAN, saveAggMatchedDelta, loadAggMatched, deleteAggMatched, DO_STORAGE_VALUE_MAX_BYTES, snapshotFailureSummary } from '../src/snapshot.js';
 import { generateKeyPairSync } from 'node:crypto';
 
 const kvStore = new Map();
@@ -430,4 +430,45 @@ test('globalAggDaily régressions : doublon dernière ligne gagne, fenêtre acti
   assert.equal(daily.kool['2026-12-02'].received, 2);
   assert.equal(daily.kool['2026-12-02'].offres, 1, 'article resto commande perdu ou règle expirée comptée');
   assert.equal(daily.kool['2026-12-02'].offresRestos.length, 1);
+});
+
+// Régression live 2026-12-09 : SQLITE_TOOBIG à kool:details-kool:Feuille 2:14
+// (candidats offre persistés en une seule valeur DO > 2 Mo).
+test('aggMatched gros volume : delta chunké, aucune valeur DO trop grosse', async () => {
+  const store = new Map();
+  const storage = {
+    get: async (k) => store.get(k),
+    put: async (k, v) => {
+      assert.ok(JSON.stringify(v).length <= DO_STORAGE_VALUE_MAX_BYTES, `valeur ${k} trop grosse`);
+      store.set(k, v);
+    },
+    delete: async (k) => { store.delete(k); },
+  };
+  const matched = new Map();
+  matched._dirty = new Set();
+  for (let i = 0; i < 60000; i++) {
+    const oid = `order-${i}`;
+    matched.set(oid, [{ kind: 'article', restoLow: 'restaurant avec un nom assez long ' + (i % 500), restoNorm: 'restaurant avec un nom assez long', startDate: '2026-11-01', endDate: '2026-12-31' }]);
+    matched._dirty.add(oid);
+  }
+  await saveAggMatchedDelta(storage, 'v-big', matched);
+  assert.equal(matched._dirty.size, 0);
+  const meta = store.get('aggMatchedKool');
+  assert.ok(meta.chunks.length > 4, 'pas chunké');
+  const loaded = await loadAggMatched(storage, 'v-big');
+  assert.equal(loaded.size, 60000);
+  assert.equal(loaded.get('order-59999')[0].kind, 'article');
+  // Delta suivant : seule la commande modifiée est réécrite, relecture fusionne.
+  loaded.get('order-1').push({ kind: 'bogof', restoLow: 'resto', restoNorm: 'resto', startDate: '', endDate: '' });
+  loaded._dirty = new Set(['order-1']);
+  await saveAggMatchedDelta(storage, 'v-big', loaded);
+  const reloaded = await loadAggMatched(storage, 'v-big');
+  assert.equal(reloaded.size, 60000);
+  assert.equal(reloaded.get('order-1').length, 2);
+  await deleteAggMatched(storage);
+  assert.equal(store.size, 0);
+  // lastFailed résumé : pas d'état complet persisté.
+  const summary = snapshotFailureSummary({ version: 'v', step: 'kool:details-kool:Feuille 2:14', aggCtx: { big: 'x'.repeat(3000000) }, globalAggDaily: {}, sliceMeta: {} }, 'SQLITE_TOOBIG');
+  assert.ok(JSON.stringify(summary).length < 10000);
+  assert.equal(summary.step, 'kool:details-kool:Feuille 2:14');
 });
