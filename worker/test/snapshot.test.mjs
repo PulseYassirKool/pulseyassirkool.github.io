@@ -87,6 +87,49 @@ test('mode all : AM filtré, aucune fuite hors portefeuille', async () => {
   assert.equal((await call('GET', '/api/snapshot/data-nov?brand=yassir&tab=Novembre&slice=0')).status, 401);
 });
 
+// Régression 2026-12-10 : alias Wok Time → Wok N Roll seulement côté front,
+// le filtre portefeuille serveur jetait les commandes Wok Time de l'AM
+// (Kool Omar AM 17 300/14 345 contre proprio 17 314/14 355, W49 +12/+8).
+test('mode all : alias Wok Time gardé pour l’AM propriétaire de Wok N Roll (data + détails)', async () => {
+  const manifest = {
+    version: 'v2', finishedAt: '2026-12-10T00:00:00Z', counts: {},
+    tabsMeta: { 'kool:portfolios': ['Omar Beldi'], 'kool:data-kool': ['Data'], 'kool:details-kool': ['Détails'] },
+  };
+  doStore.set('activeVersion', 'v2'); doStore.set('manifest', manifest);
+  kvStore.set(snapshotChunkKey('v2', 'kool', 'portfolios', 'Omar Beldi', 0),
+    JSON.stringify({ headers: ['Ville', 'Segment', 'Restaurant'], rows: [['Aouina', 'Food', 'Wok N Roll']], done: true }));
+  kvStore.set(snapshotChunkKey('v2', 'kool', 'data-kool', 'Data', 0),
+    JSON.stringify({
+      headers: ['Annulée?', 'Date', 'N° commande', 'Restaurant', 'Montant Hors Frais', 'Remise'],
+      rows: [
+        ['', '30/11/2026', 'K1', 'Wok Time', '20', '0'],
+        ['', '01/12/2026', 'K2', '  wok   time ', '20', '0'],
+        ['', '01/12/2026', 'K3', 'Wok N Roll', '20', '0'],
+        ['', '01/12/2026', 'K4', 'Resto Autre', '20', '0'],
+        ['', '01/12/2026', 'K5', 'Wok Time Express', '20', '0'],
+      ],
+      done: true,
+    }));
+  kvStore.set(snapshotChunkKey('v2', 'kool', 'details-kool', 'Détails', 0),
+    JSON.stringify({
+      headers: ['Order_id', 'date', 'Restaurant', 'Category', 'Article'],
+      rows: [['K1', '30/11/2026', 'Wok Time', 'Food', 'Nouilles'], ['K4', '01/12/2026', 'Resto Autre', 'Food', 'Pizza']],
+      done: true,
+    }));
+  const r = await call('GET', '/api/snapshot/data-kool?brand=kool&tab=Data&slice=0', null, amToken);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.rows.map((x) => x[2]), ['K1', 'K2', 'K3'], 'Wok Time doit passer, hors portefeuille non');
+  const d = await call('GET', '/api/snapshot/details-kool?brand=kool&tab=Détails&slice=0', null, amToken);
+  assert.equal(d.status, 200);
+  assert.deepEqual(d.json.rows.map((x) => x[0]), ['K1'], 'détails Wok Time gardés, autres non');
+  // Restaurer v1 pour les tests suivants.
+  doStore.set('activeVersion', 'v1');
+  doStore.set('manifest', {
+    version: 'v1', finishedAt: '2026-12-07T00:00:00Z', counts: { 'yassir:data-nov': 2 },
+    tabsMeta: { 'yassir:portfolios': ['Omar Beldi', 'Nour Ali'], 'yassir:data-nov': ['Novembre'] },
+  });
+});
+
 test('snapshot absent -> fallback explicite', async () => {
   doStore.delete('activeVersion'); doStore.delete('manifest');
   const r = await call('GET', '/api/snapshot/data-nov?brand=yassir&tab=Novembre&slice=0', null, ownerToken);

@@ -74,6 +74,19 @@ export function normalizeName(value) {
   return res;
 }
 
+// Alias restaurants (décision proprio 2026-12-07, miroir front
+// src/js/02-accounts-roles.js) : « Wok Time » = « Wok N Roll ».
+// Correctif 2026-12-10 : le filtre portefeuille AM comparait le nom brut
+// normalisé, donc les commandes « Wok Time » étaient jetées côté serveur
+// alors que le front proprio les fusionnait sous « Wok N Roll »
+// (Kool Omar AM 17 300/14 345 contre proprio 17 314/14 355).
+// Correspondance exacte insensible casse/espaces/accents, jamais de fuzzy.
+const ALIAS_RESTAURANTS = { 'wok time': 'wok n roll' };
+export function canonicalRestaurantName(value) {
+  const n = normalizeName(value);
+  return ALIAS_RESTAURANTS[n] || n;
+}
+
 const ORDER_ID_RE = /^(n[°o]?[_\s]*commande|order[_\s]*id|numero[_\s]*commande)$/;
 const RESTO_HEADERS = ['restaurant name', 'restaurant', 'nom du restaurant', 'nom restaurant', 'store name', 'store', 'enseigne', 'partenaire', 'nom'];
 const isOrderIdHeader = (h) => ORDER_ID_RE.test(h);
@@ -545,7 +558,7 @@ function makeLoadContext(env, me, source, brand, plan, sink, fetchImpl, portfoli
       if (filteredRole && portfolioSet && source !== 'portfolios' && source !== 'budget' && source !== 'details-kool' && source !== 'hist2025') {
         const idxResto = ctx.idxResto;
         if (idxResto === -1 || idxResto >= row.length) return; // sans colonne restaurant : on ne devine pas, on ne renvoie rien
-        if (!portfolioSet.has(normalizeName(row[idxResto]))) return;
+        if (!portfolioSet.has(canonicalRestaurantName(row[idxResto]))) return;
       }
       // Filtre détails Kool par N° de commande (ensemble issu de la Data Kool filtrée).
       if (source === 'details-kool' && filteredRole && orderIdSet) {
@@ -736,7 +749,7 @@ export async function getPortfolioRestaurants(env, me, brand, fetchImpl = fetch)
   const allRows = await allRowsFromManifest(env, key, manifest);
   for (const row of allRows) {
     if (!row || idxResto >= row.length) continue;
-    const name = normalizeName(row[idxResto]);
+    const name = canonicalRestaurantName(row[idxResto]);
     if (!name || name === 'restaurant' || name === 'restaurant name') continue;
     if (name === 'total' || name.startsWith('total ') || name.startsWith('sous-total')) continue;
     set.add(name);
@@ -878,7 +891,7 @@ export function sliceFilterRows(dataRows, sctx, ctx) {
       // commande) : à valider sur les vraies données avant déploiement.
       const idxResto = sctx.idxResto;
       if (idxResto === -1 || idxResto >= row.length) continue;
-      if (!ctx.portfolioSet.has(normalizeName(row[idxResto]))) continue;
+      if (!ctx.portfolioSet.has(canonicalRestaurantName(row[idxResto]))) continue;
     }
     out.push(row);
   }

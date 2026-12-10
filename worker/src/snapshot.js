@@ -6,7 +6,7 @@
 // (plafond CPU gratuit 10 ms) → Yassir data = 500, autres sources = 2 000.
 import {
   SHEET_SOURCES, getSheetsSlice, getSheetsTabs, resolveSourcePlan,
-  listAllowedTabs, sliceContextFromHeaders, sliceFilterRows, normalizeName,
+  listAllowedTabs, sliceContextFromHeaders, sliceFilterRows, normalizeName, canonicalRestaurantName,
 } from './sheets.js';
 
 export const SNAPSHOT_SLICE_ROWS = { 'data-oct': 500, 'data-nov': 500 };
@@ -931,7 +931,7 @@ async function portfolioSetFromSnapshot(env, manifest, me, brand) {
       const sctx = sliceContextFromHeaders(chunk.headers || []);
       const idx = sctx.idxResto === -1 ? 2 : sctx.idxResto;
       for (const row of chunk.rows || []) {
-        const name = normalizeName(row[idx]);
+        const name = canonicalRestaurantName(row[idx]);
         if (name && name !== 'restaurant' && !name.startsWith('total')) set.add(name);
       }
       if (chunk.done) break;

@@ -182,6 +182,33 @@
           }
         }
 
+        // Correctif 2026-12-10 (% Global Livré AM = 100 %) : côté AM, les
+        // lignes brutes ne contiennent que son portefeuille (snapshot
+        // serveur filtré), donc globalWeekDelivMap comptait livrées AM /
+        // livrées AM. Le dénominateur global vient des agrégats quotidiens
+        // serveur (même périmètre service que le tableau), sommés par
+        // semaine du calendrier. Proprio inchangé (lignes complètes).
+        // Vérifié sur données live : W49 Yassir 2846/9357 = 30,42 %,
+        // Kool 1797/10306 = 17,44 %, comme l'ancienne version proprio.
+        try {
+          var _estProprioGa = (typeof isOwnerAdmin === 'function' && isOwnerAdmin());
+          var _brandGa = (typeof currentBrand !== 'undefined' && currentBrand === 'kool') ? 'kool' : 'yassir';
+          var _dailyGa = window.yassirSnapshotGlobalAggDaily && window.yassirSnapshotGlobalAggDaily[_brandGa];
+          if (!_estProprioGa && _dailyGa && Object.keys(_dailyGa).length > 0) {
+            var _champGa = (isMarketOnlyViewer() || serviceMode === 'MARKET_ONLY')
+              ? 'marketDelivered'
+              : (serviceMode === 'FOOD' ? 'foodDelivered' : 'delivered');
+            var _globalAggMap = new Map();
+            Object.keys(_dailyGa).forEach(function (day) {
+              if (day === 'unknown') return;
+              var wAgg = findWeekNumForIsoDate(day);
+              if (wAgg === -1) return;
+              _globalAggMap.set(wAgg, (_globalAggMap.get(wAgg) || 0) + Number((_dailyGa[day] || {})[_champGa] || 0));
+            });
+            if (_globalAggMap.size > 0) globalWeekDelivMap = _globalAggMap;
+          }
+        } catch (e) {}
+
         var sortedWeeks = Array.from(weekMap.values()).sort(function (a, b) { return a.wNum - b.wNum; });
         if (sortedWeeks.length === 0) {
           if (emptyEl) emptyEl.classList.remove('hidden');

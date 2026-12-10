@@ -5635,6 +5635,39 @@ test('Alias Wok Time → Wok N Roll : 19 + 8 = 27 livrées, un seul restaurant',
   assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
 });
 
+// Régression 2026-12-10 : % Global Livré AM affichait 100 % (dénominateur
+// = ses propres lignes portefeuille). Dénominateur = agrégats quotidiens
+// serveur sommés par semaine : 27 livrées Omar / 270 global = 10,00 %.
+test('Global Analysis AM : % Global Livré depuis agrégats serveur, pas 100 %', async () => {
+  let seq = 7000;
+  const rows = [];
+  for (let i = 0; i < 27; i++) rows.push(['', '', '', '01/12/2026', String(++seq), '', 'Wok N Roll', '', '', '20.00', '2', '0']);
+  const w = bootKool({
+    data: toCsv([
+      ['Annulé', '', 'Raison annulation', 'Date', 'N° commande', '', 'Restaurant', '', '', 'Montant HT', 'Frais livraison', 'Remise'],
+      ...rows
+    ]),
+    port: toCsv([['Restaurant', 'Ville', 'AM'], ['Wok N Roll', 'Aouina', 'Omar Beldi']]),
+    comm: toCsv([['Restaurant', 'Commission'], ['Wok N Roll', '20']]),
+    items: toCsv([
+      ['Order ID', 'Date', 'Restaurant', 'Category', 'Article', 'Quantity', 'Unit Price', 'Discount Price', 'Original Price', 'Type'],
+      ['7001', '01/12/2026', 'Wok N Roll', 'Food', 'Nouilles', 1, 20, 0, 20, 'Food']
+    ]),
+  });
+  await login(w, 'omar.beldi', 'Omar-Test-12345');
+  w.yassirSwitchBrand('kool');
+  await waitFor(() => w.koolOrderItemsRawCount > 0, 30000);
+  w.yassirApplyDatePreset('ALL');
+  await wait(600);
+  w.yassirSnapshotGlobalAggDaily = { kool: { '2026-12-01': { delivered: 270, foodDelivered: 270, marketDelivered: 0 } } };
+  w.yassirRenderGlobalAnalysis();
+  const txt = w.document.getElementById('globalAnalysisTableBody').textContent;
+  assert.ok(txt.includes('week 49'), 'week 49 absente : ' + txt.slice(0, 300));
+  assert.ok(txt.includes('10.00%'), '% Global Livré != 10,00 % : ' + txt.slice(0, 300));
+  assert.ok(!txt.includes('100.00%'), '% Global Livré encore 100 % : ' + txt.slice(0, 300));
+  assert.equal(errors.length, 0, 'erreurs JS : ' + JSON.stringify(errors));
+});
+
 // ---- GMV Kool = J+L (décision proprio 2026-12-07, comme son Excel) ----
 // Commande Kool livrée J=100 (Montant Hors Frais), L=20 (Remise coupons) :
 // GMV Global = 120, panier (AOV) = 120, CA Global = taux 20 % × 120 = 24.

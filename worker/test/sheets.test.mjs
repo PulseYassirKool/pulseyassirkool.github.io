@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { handle, hashPassword } from '../src/index.js';
 import { clearGoogleTokenCache } from '../src/google-sheets.js';
-import { findRestaurantCol, isDataKoolHeaders, isDataYassirHeaders, isDetailsKoolHeaders } from '../src/sheets.js';
+import { findRestaurantCol, isDataKoolHeaders, isDataYassirHeaders, isDetailsKoolHeaders, canonicalRestaurantName } from '../src/sheets.js';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
@@ -725,4 +725,11 @@ test('repli sans cache (audit point 3) : écriture KV en échec -> lignes servie
     assert.ok(JSON.stringify(r.json.rows).includes('Omar Beldi'));
     assert.ok(JSON.stringify(r.json.rows).includes('Global'));
   } finally { env.PULSE_KV = originalKv; restoreFetch(originalFetch); }
+});
+
+test('canonicalRestaurantName : alias Wok Time → Wok N Roll exact, pas de fuzzy (2026-12-10)', () => {
+  assert.equal(canonicalRestaurantName('Wok Time'), 'wok n roll');
+  assert.equal(canonicalRestaurantName('  wok   time '), 'wok n roll');
+  assert.equal(canonicalRestaurantName('Wok N Roll'), 'wok n roll');
+  assert.equal(canonicalRestaurantName('Wok Time Express'), 'wok time express');
 });
